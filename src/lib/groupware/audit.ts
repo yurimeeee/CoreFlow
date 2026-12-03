@@ -33,6 +33,13 @@ export type AuditAction =
   | "leave.approve"
   | "leave.reject"
   | "attendance.export"
+  | "content.task_update"
+  | "content.task_delete"
+  | "content.comment_delete"
+  | "content.approval_delete"
+  | "content.booking_delete"
+  | "content.event_update"
+  | "content.event_delete"
   | "seed"
   | "admin.bootstrap";
 
@@ -53,6 +60,13 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "leave.approve": "연차 승인",
   "leave.reject": "연차 반려",
   "attendance.export": "근태 내보내기",
+  "content.task_update": "구성원 Task 수정",
+  "content.task_delete": "구성원 Task 삭제",
+  "content.comment_delete": "구성원 댓글 삭제",
+  "content.approval_delete": "구성원 결재 문서 삭제",
+  "content.booking_delete": "구성원 예약 취소",
+  "content.event_update": "구성원 일정 수정",
+  "content.event_delete": "구성원 일정 삭제",
   seed: "시드 데이터 생성",
   "admin.bootstrap": "첫 최고 관리자 설정",
 };
@@ -99,4 +113,26 @@ export async function auditedWrite(
   batch.set(doc(db, AUDIT_CURSOR_COL, uid), { logId: logRef.id });
   apply(batch);
   await batch.commit();
+}
+
+/**
+ * 콘텐츠 쓰기 — 관리자가 남의 Task·댓글·결재·예약·일정을 고치거나 지울 때
+ * (audit 를 넘길 때)만 감사 로그와 같은 배치로, 그 밖에는 그냥 한 배치로
+ * 씁니다. 본인 것인지는 호출하는 쪽이 문서의 작성자 필드로 판단합니다 —
+ * 판단이 틀리면 보안 규칙이 거부합니다(firestore.rules 의 isAuditedAdmin).
+ */
+export async function contentWrite(
+  audit: AuditEntry | null,
+  apply: (batch: WriteBatch) => void,
+): Promise<void> {
+  if (audit) return auditedWrite(audit, apply);
+  const batch = writeBatch(firebaseDb());
+  apply(batch);
+  await batch.commit();
+}
+
+/** 감사 로그 요약에 넣을 제목 — summary 는 500자 제한 */
+export function clip(s: string | undefined, n = 60): string {
+  const t = (s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
 }

@@ -1,7 +1,7 @@
 import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import { arrayRemove, deleteDoc, deleteField, doc, setDoc, updateDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
-import { assertFails, assertSucceeds, createEnv, db, member, members, seed } from "./helpers";
+import { assertFails, assertSucceeds, auditedBatch, createEnv, db, member, members, seed } from "./helpers";
 
 let env: RulesTestEnvironment;
 beforeAll(async () => {
@@ -75,7 +75,9 @@ describe("tasks", () => {
   it("createdBy 없는 기존 카드는 담당자가 수정하고 관리자가 삭제한다", async () => {
     await assertSucceeds(updateDoc(doc(db(env, "assignee"), "tasks", "legacy"), { title: "x" }));
     await assertFails(deleteDoc(doc(db(env, "assignee"), "tasks", "legacy")));
-    await assertSucceeds(deleteDoc(doc(db(env, "admin"), "tasks", "legacy")));
+    await assertSucceeds(
+      auditedBatch(env, "admin", ["tasks/legacy"], (b, d) => b.delete(doc(d, "tasks", "legacy"))),
+    );
   });
 });
 
@@ -88,7 +90,9 @@ describe("bookings", () => {
   it("남의 예약은 취소할 수 없고 본인·관리자는 취소할 수 있다", async () => {
     await assertFails(deleteDoc(doc(db(env, "other"), "bookings", "b1")));
     await assertSucceeds(deleteDoc(doc(db(env, "me"), "bookings", "b1")));
-    await assertSucceeds(deleteDoc(doc(db(env, "admin"), "bookings", "legacy")));
+    await assertSucceeds(
+      auditedBatch(env, "admin", ["bookings/legacy"], (b, d) => b.delete(doc(d, "bookings", "legacy"))),
+    );
   });
 
   it("ownerUid 없는 기존 예약은 관리자만 취소할 수 있다", async () => {

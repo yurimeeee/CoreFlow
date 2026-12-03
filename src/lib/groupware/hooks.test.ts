@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isPendingApprover, isProxyTurn } from "./hooks";
+import { isPendingApprover, isProxyTurn, ownsTask } from "./hooks";
+import { clip } from "./audit";
 
 const line = (
   overrides: Partial<{
@@ -136,5 +137,27 @@ describe("대리 결재 차례 (결재 위임)", () => {
   it("원래 결재자 본인은 대리가 아니다", () => {
     expect(isProxyTurn(doc, "a1", ["a1"])).toBe(false);
     expect(isPendingApprover(doc, { uid: "a1", name: "김철수" })).toBe(true);
+  });
+});
+
+describe("관리자 콘텐츠 처리 — 내 카드 판정 (보안 규칙과 같은 기준)", () => {
+  const t = { createdBy: "maker", assigneeId: "assignee" };
+
+  it("수정은 만든 사람·담당자, 삭제는 만든 사람만 내 카드", () => {
+    expect(ownsTask(t, "maker", "update")).toBe(true);
+    expect(ownsTask(t, "assignee", "update")).toBe(true);
+    expect(ownsTask(t, "assignee", "delete")).toBe(false);
+    expect(ownsTask(t, "maker", "delete")).toBe(true);
+  });
+
+  it("만든 사람이 없는 기존 카드·로그아웃 상태는 내 카드가 아니다", () => {
+    expect(ownsTask({ assigneeId: "x" }, "y", "update")).toBe(false);
+    expect(ownsTask(t, null, "update")).toBe(false);
+  });
+
+  it("감사 로그 요약용 제목은 공백을 접고 길이를 자른다", () => {
+    expect(clip("  회의\n 준비  ")).toBe("회의 준비");
+    expect(clip("가".repeat(70))).toBe(`${"가".repeat(60)}…`);
+    expect(clip(undefined)).toBe("");
   });
 });

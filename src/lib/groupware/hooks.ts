@@ -42,7 +42,7 @@ import { notifyEvent } from "@/lib/integrations/notify";
 import { pushInbox } from "@/lib/inbox";
 import { getReadIds, saveReadIds } from "@/lib/notificationRead";
 import type { InboxCat } from "@/app/api/notifications/route";
-import { auditedWrite } from "./audit";
+import { auditedWrite, clip, contentWrite, type AuditEntry } from "./audit";
 import { createGoogleCalendarEvent } from "@/lib/googleCalendar";
 import { localDateStr } from "@/lib/utils";
 import { delegationRange, isActiveDelegation, type DelegationDoc } from "@/lib/delegation";
@@ -466,16 +466,20 @@ export function useNoticeComments(noticeId: string) {
     [noticeId],
   );
 
-  /** 본인 댓글 또는 관리자/최상위 관리자 — Firestore 규칙에서 함께 검증 */
+  /** 본인 댓글, 또는 관리자(감사 로그와 함께) — Firestore 규칙에서 함께 검증 */
   const removeComment = React.useCallback(
     async (commentId: string) => {
       if (!isFirebaseConfigured) return;
-      await deleteDoc(doc(firebaseDb(), noticeCommentsPath(noticeId), commentId));
+      const path = `${noticeCommentsPath(noticeId)}/${commentId}`;
+      const c = comments.find((x) => x.id === commentId);
+      await contentWrite(commentDeleteAudit(path, "공지", c, authUser?.uid ?? null, isAdmin), (b) =>
+        b.delete(doc(firebaseDb(), path)),
+      );
       await updateDoc(doc(firebaseDb(), COL.notices, noticeId), {
         comments: increment(-1),
       }).catch(() => {});
     },
-    [noticeId],
+    [noticeId, comments, authUser?.uid, isAdmin],
   );
 
   return {
@@ -534,9 +538,38 @@ function computeDday(colKey: string, dueDate?: string, fallback = "D-7"): string
   return diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`;
 }
 
+/** 관리자가 남의 댓글을 지울 때 남길 감사 로그 — 내 댓글이면 null */
+function commentDeleteAudit(
+  path: string,
+  where: string,
+  c: { uid: string; author: string; body: string } | undefined,
+  myUid: string | null,
+  isAdmin: boolean,
+): AuditEntry | null {
+  if (!isAdmin || !c || c.uid === myUid) return null;
+  return {
+    action: "content.comment_delete",
+    targets: [path],
+    summary: `${where} 댓글 삭제 · ${c.author}: "${clip(c.body, 80)}"`,
+    detail: { uid: c.uid, body: clip(c.body, 300) },
+  };
+}
+
+/**
+ * 보안 규칙(tasks)과 같은 기준의 "내 카드" — 내용·진행 상태 수정은 만든
+ * 사람·담당자, 삭제는 만든 사람. 관리자가 그 밖의 카드를 바꾸면 감사 로그를
+ * 함께 남깁니다.
+ */
+export function ownsTask(t: Pick<TaskDoc, "createdBy" | "assigneeId">, uid: string | null, op: "update" | "delete") {
+  if (!uid) return false;
+  return op === "delete" ? t.createdBy === uid : t.createdBy === uid || t.assigneeId === uid;
+}
+
 export function useTasks() {
   const state = useGwCollection<TaskDoc>(COL.tasks, TASK_FALLBACK);
   const me = useCurrentUser();
+  const { profile } = useAuthUser();
+  const isAdmin = profile?.role === "ADMIN" || profile?.role === "SUPER_ADMIN";
   // 낙관적 오버레이 (Firebase 미설정 시엔 이게 유일한 저장소)
   const [overlay, setOverlay] = React.useState<Record<string, Partial<TaskDoc> | null>>(
     {},
@@ -590,6 +623,47 @@ export function useTasks() {
     [me.name, me.uid, data],
   );
 
+  /** 관리자가 남의 카드를 바꿀 때만 감사 로그 항목, 아니면 null */
+  const taskAudit = React.useCallback(
+    (
+      tasks: TaskDoc[],
+      action: "content.task_update" | "content.task_delete",
+      verb: string,
+    ): AuditEntry | null => {
+      const others = tasks.filter(
+        (t) => !ownsTask(t, me.uid, action === "content.task_delete" ? "delete" : "update"),
+      );
+      if (!isAdmin || others.length === 0) return null;
+      const first = others[0];
+      return {
+        action,
+        targets: others.map((t) => `${COL.tasks}/${t.id}`),
+        summary:
+          others.length === 1
+            ? `Task "${clip(first.title)}" ${verb} (담당 ${first.who || "없음"})`
+            : `Task "${clip(first.title)}" 외 ${others.length - 1}건 ${verb}`,
+        detail: {
+          tasks: others.map((t) => ({ id: t.id, title: clip(t.title, 120), createdBy: t.createdBy ?? null, assigneeId: t.assigneeId ?? null, colKey: t.colKey })),
+        },
+      };
+    },
+    [isAdmin, me.uid],
+  );
+
+  /** 카드 여러 장 patch 를 한 배치로 — order 만 바꾸는 카드는 감사 대상이 아닙니다 */
+  const writeTasks = React.useCallback(
+    async (patches: Record<string, Partial<TaskDoc>>, verb: string) => {
+      const changed = Object.entries(patches)
+        .filter(([, p]) => Object.keys(p).some((k) => k !== "order"))
+        .map(([id]) => data.find((t) => t.id === id))
+        .filter((t): t is TaskDoc => !!t);
+      await contentWrite(taskAudit(changed, "content.task_update", verb), (b) => {
+        for (const [id, p] of Object.entries(patches)) b.update(doc(firebaseDb(), COL.tasks, id), p);
+      });
+    },
+    [data, taskAudit],
+  );
+
   const saveTask = React.useCallback(async (id: string, input: TaskInput) => {
     const patch: Partial<TaskDoc> = {
       tag: input.tag.trim() || "기획",
@@ -604,27 +678,30 @@ export function useTasks() {
     };
     setOverlay((p) => ({ ...p, [id]: { ...p[id], ...patch } }));
     if (isFirebaseConfigured) {
-      await updateDoc(doc(firebaseDb(), COL.tasks, id), patch);
+      await writeTasks({ [id]: patch }, "수정");
       // 담당자가 그대로면 서버가 같은 알림(같은 key)을 다시 만들지 않습니다
       if (input.assigneeId && input.assigneeId !== me.uid) void pushInbox("task_assigned", id);
     }
-  }, [me.uid]);
+  }, [me.uid, writeTasks]);
 
   const removeTask = React.useCallback(async (id: string) => {
+    const target = data.find((t) => t.id === id);
     setOverlay((p) => ({ ...p, [id]: null }));
     setAdded((p) => p.filter((t) => t.id !== id));
     if (isFirebaseConfigured) {
-      await deleteDoc(doc(firebaseDb(), COL.tasks, id));
+      await contentWrite(target ? taskAudit([target], "content.task_delete", "삭제") : null, (b) =>
+        b.delete(doc(firebaseDb(), COL.tasks, id)),
+      );
     }
-  }, []);
+  }, [data, taskAudit]);
 
   const toggleDone = React.useCallback(async (t: TaskDoc) => {
     const nextDone = t.done === t.total ? 0 : t.total;
     setOverlay((p) => ({ ...p, [t.id]: { ...p[t.id], done: nextDone } }));
     if (isFirebaseConfigured) {
-      await updateDoc(doc(firebaseDb(), COL.tasks, t.id), { done: nextDone });
+      await writeTasks({ [t.id]: { done: nextDone } }, nextDone ? "완료 처리" : "완료 취소");
     }
-  }, []);
+  }, [writeTasks]);
 
   /** 칸반 카드 클릭 시 다음 단계 컬럼으로 이동 (마지막 → 처음) */
   const moveTask = React.useCallback(async (t: TaskDoc) => {
@@ -637,9 +714,9 @@ export function useTasks() {
         : { colKey: nextKey };
     setOverlay((p) => ({ ...p, [t.id]: { ...p[t.id], ...patch } }));
     if (isFirebaseConfigured) {
-      await updateDoc(doc(firebaseDb(), COL.tasks, t.id), patch);
+      await writeTasks({ [t.id]: patch }, "단계 이동");
     }
-  }, []);
+  }, [writeTasks]);
 
   /**
    * 드래그 앤 드롭으로 카드를 컬럼(진행 상태) 사이 · 컬럼 내부에서 이동.
@@ -699,14 +776,10 @@ export function useTasks() {
         return next;
       });
       if (isFirebaseConfigured) {
-        await Promise.all(
-          Object.entries(patchMap).map(([id, patch]) =>
-            updateDoc(doc(firebaseDb(), COL.tasks, id), patch),
-          ),
-        );
+        await writeTasks(patchMap, "단계 이동");
       }
     },
-    [data],
+    [data, writeTasks],
   );
 
   return {
@@ -795,13 +868,17 @@ export function useTaskComments(taskId: string) {
     [taskId],
   );
 
-  /** 본인 댓글 또는 관리자/최상위 관리자 — Firestore 규칙에서 함께 검증 */
+  /** 본인 댓글, 또는 관리자(감사 로그와 함께) — Firestore 규칙에서 함께 검증 */
   const removeComment = React.useCallback(
     async (commentId: string) => {
       if (!isFirebaseConfigured) return;
-      await deleteDoc(doc(firebaseDb(), taskCommentsPath(taskId), commentId));
+      const path = `${taskCommentsPath(taskId)}/${commentId}`;
+      const c = comments.find((x) => x.id === commentId);
+      await contentWrite(commentDeleteAudit(path, "Task", c, authUser?.uid ?? null, isAdmin), (b) =>
+        b.delete(doc(firebaseDb(), path)),
+      );
     },
-    [taskId],
+    [taskId, comments, authUser?.uid, isAdmin],
   );
 
   return {
@@ -1061,6 +1138,8 @@ export function useApprovals() {
   const actingFor = useActingFor();
   const state = useApprovalCollection(actingFor);
   const me = useCurrentUser();
+  const { profile } = useAuthUser();
+  const isAdmin = profile?.role === "ADMIN" || profile?.role === "SUPER_ADMIN";
   // 낙관적 추가 (Firebase 미설정 시엔 이게 유일한 저장소)
   const [added, setAdded] = React.useState<ApprovalDoc[]>([]);
 
@@ -1137,14 +1216,25 @@ export function useApprovals() {
     [me.name, me.role, me.uid],
   );
 
+  /** 기안자 본인, 또는 관리자(남의 문서면 감사 로그와 함께) */
   const removeApproval = React.useCallback(
     async (no: string) => {
+      const target = data.find((a) => a.no === no);
       setAdded((p) => p.filter((a) => a.no !== no));
       if (isFirebaseConfigured) {
-        await deleteDoc(doc(firebaseDb(), COL.approvals, no));
+        const audit: AuditEntry | null =
+          isAdmin && target && target.authorUid !== me.uid
+            ? {
+                action: "content.approval_delete",
+                targets: [`${COL.approvals}/${no}`],
+                summary: `결재 ${no} "${clip(target.title)}" 삭제 (기안 ${target.author})`,
+                detail: { authorUid: target.authorUid ?? null, status: target.status, type: target.type },
+              }
+            : null;
+        await contentWrite(audit, (b) => b.delete(doc(firebaseDb(), COL.approvals, no)));
       }
     },
-    [],
+    [data, isAdmin, me.uid],
   );
 
   return { ...state, data, actingFor, createApproval, removeApproval };
@@ -1425,13 +1515,17 @@ export function useApprovalComments(no: string) {
     [no],
   );
 
-  /** 본인 의견 또는 관리자만 — Firestore 규칙에서 함께 검증 */
+  /** 본인 의견, 또는 관리자(감사 로그와 함께) — Firestore 규칙에서 함께 검증 */
   const removeComment = React.useCallback(
     async (commentId: string) => {
       if (!isFirebaseConfigured) return;
-      await deleteDoc(doc(firebaseDb(), approvalCommentsPath(no), commentId));
+      const path = `${approvalCommentsPath(no)}/${commentId}`;
+      const c = comments.find((x) => x.id === commentId);
+      await contentWrite(commentDeleteAudit(path, `결재 ${no}`, c, authUser?.uid ?? null, isAdmin), (b) =>
+        b.delete(doc(firebaseDb(), path)),
+      );
     },
-    [no],
+    [no, comments, authUser?.uid, isAdmin],
   );
 
   return {
@@ -1469,7 +1563,8 @@ const eventOrder = (date: string, start: string) =>
   Number((start || "0000").replace(":", ""));
 
 export function useEvents() {
-  const { authUser } = useAuthUser();
+  const { authUser, profile } = useAuthUser();
+  const isAdmin = profile?.role === "ADMIN" || profile?.role === "SUPER_ADMIN";
   const me = useCurrentUser();
   const uid = authUser?.uid ?? "local";
   const state = useGwCollection<EventDoc>(COL.events, []);
@@ -1528,23 +1623,47 @@ export function useEvents() {
     [toPayload, authUser],
   );
 
+  /** 관리자가 남의 일정을 바꿀 때만 감사 로그 항목 */
+  const eventAudit = React.useCallback(
+    (id: string, action: "content.event_update" | "content.event_delete"): AuditEntry | null => {
+      const e = data.find((x) => x.id === id);
+      if (!isAdmin || !e || e.owner === uid) return null;
+      return {
+        action,
+        targets: [`${COL.events}/${id}`],
+        summary: `일정 "${clip(e.title)}" (${e.date}) ${action === "content.event_delete" ? "삭제" : "수정"} · ${e.ownerName || "작성자 미상"}`,
+        detail: { owner: e.owner, title: clip(e.title, 120), date: e.date },
+      };
+    },
+    [data, isAdmin, uid],
+  );
+
   const saveEvent = React.useCallback(
     async (id: string, input: EventInput) => {
-      const payload = toPayload(input);
+      // 일정 주인(owner·ownerName·teamId)은 그대로 둡니다 — 관리자가 남의
+      // 일정을 고쳐도 주인이 관리자로 바뀌지 않게(보안 규칙도 막음)
+      const payload: Partial<EventDoc> = { ...toPayload(input) };
+      delete payload.owner;
+      delete payload.ownerName;
+      delete payload.teamId;
       setPatches((p) => ({ ...p, [id]: payload }));
       if (isFirebaseConfigured) {
-        await updateDoc(doc(firebaseDb(), COL.events, id), payload);
+        await contentWrite(eventAudit(id, "content.event_update"), (b) =>
+          b.update(doc(firebaseDb(), COL.events, id), payload),
+        );
       }
     },
-    [toPayload],
+    [toPayload, eventAudit],
   );
 
   const removeEvent = React.useCallback(async (id: string) => {
     setPatches((p) => ({ ...p, [id]: null }));
     if (isFirebaseConfigured) {
-      await deleteDoc(doc(firebaseDb(), COL.events, id));
+      await contentWrite(eventAudit(id, "content.event_delete"), (b) =>
+        b.delete(doc(firebaseDb(), COL.events, id)),
+      );
     }
-  }, []);
+  }, [eventAudit]);
 
   return {
     data,
@@ -1563,6 +1682,8 @@ export function useEvents() {
 export function useBookings() {
   const state = useGwCollection<BookingDoc>(COL.bookings, []);
   const me = useCurrentUser();
+  const { profile } = useAuthUser();
+  const isAdmin = profile?.role === "ADMIN" || profile?.role === "SUPER_ADMIN";
   const [added, setAdded] = React.useState<BookingDoc[]>([]);
 
   const data = React.useMemo(() => {
@@ -1626,12 +1747,23 @@ export function useBookings() {
     [me.name, me.uid],
   );
 
+  /** 예약자 본인, 또는 관리자(남의 예약이면 감사 로그와 함께) */
   const removeBooking = React.useCallback(async (id: string) => {
+    const target = data.find((b) => b.id === id);
     setAdded((p) => p.filter((b) => b.id !== id));
     if (isFirebaseConfigured) {
-      await deleteDoc(doc(firebaseDb(), COL.bookings, id));
+      const audit: AuditEntry | null =
+        isAdmin && target && target.ownerUid !== me.uid
+          ? {
+              action: "content.booking_delete",
+              targets: [`${COL.bookings}/${id}`],
+              summary: `예약 "${clip(target.title)}" (${target.date} ${target.res}) 취소 · ${target.who}`,
+              detail: { ownerUid: target.ownerUid ?? null, res: target.res, date: target.date, from: target.from, to: target.to },
+            }
+          : null;
+      await contentWrite(audit, (b) => b.delete(doc(firebaseDb(), COL.bookings, id)));
     }
-  }, []);
+  }, [data, isAdmin, me.uid]);
 
   return { ...state, data, addBooking, removeBooking };
 }

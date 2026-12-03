@@ -250,13 +250,13 @@ service cloud.firestore {
         // 수정은 작성자 본인만, 수정 후에도 uid는 그대로여야 합니다(공지·
         // Task·결재 댓글, 채팅 메시지 senderId 모두 동일) — 그렇지 않으면 내
         // 댓글을 고치면서 uid를 다른 직원으로 바꿔 그 사람이 쓴 것처럼 만들 수
-        // 있었습니다. 삭제는 작성자 본인이거나 관리자/최상위
-        // 관리자(admin/super_admin)도 가능 — 타인 댓글을 정리할 수 있도록.
+        // 있었습니다. 삭제는 작성자 본인, 또는 감사 로그를 함께 남긴 관리자
+        // (타인 댓글 정리).
         allow update: if isMember()
           && resource.data.uid == request.auth.uid
           && request.resource.data.uid == resource.data.uid;
-        allow delete: if isMember()
-          && (resource.data.uid == request.auth.uid || isAdmin());
+        allow delete: if isAuditedAdmin('notices/' + id + '/comments/' + cid)
+          || (isMember() && resource.data.uid == request.auth.uid);
       }
     }
     /* ---------------- tasks/{id} (칸반) ----------------
@@ -266,7 +266,9 @@ service cloud.firestore {
        - 다른 구성원: 칸반 드래그가 같은 컬럼 카드들의 order 를 다시 매기므로
          order 만 변경 가능
        - 삭제: 만든 사람·관리자
-       createdBy 가 없는 기존 카드는 담당자·관리자만 수정, 관리자만 삭제. */
+       createdBy 가 없는 기존 카드는 담당자·관리자만 수정, 관리자만 삭제.
+       관리자가 남의 카드를 고치거나 지울 때는 감사 로그가 같은 배치에
+       있어야 합니다(isAuditedAdmin) — 아래 결재·예약·일정·댓글도 같습니다. */
     match /tasks/{id} {
       function isTaskOwner() {
         return resource.data.get('createdBy', null) == request.auth.uid
@@ -276,12 +278,13 @@ service cloud.firestore {
       allow create: if isMember()
         && (request.resource.data.get('createdBy', null) == request.auth.uid
             || (isAdmin() && !('createdBy' in request.resource.data)));
-      allow update: if isAdmin()
+      allow update: if (isAuditedAdmin('tasks/' + id)
+            && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null))
         || (isMember()
             && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
             && (isTaskOwner()
                 || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['order'])));
-      allow delete: if isAdmin()
+      allow delete: if isAuditedAdmin('tasks/' + id)
         || (isMember() && resource.data.get('createdBy', null) == request.auth.uid);
 
       /* Task 댓글 — tasks/{id}/comments/{cid} (notices/{id}/comments 와 동일 정책) */
@@ -292,8 +295,8 @@ service cloud.firestore {
         allow update: if isMember()
           && resource.data.uid == request.auth.uid
           && request.resource.data.uid == resource.data.uid;
-        allow delete: if isMember()
-          && (resource.data.uid == request.auth.uid || isAdmin());
+        allow delete: if isAuditedAdmin('tasks/' + id + '/comments/' + cid)
+          || (isMember() && resource.data.uid == request.auth.uid);
       }
     }
     /* ---------------- delegations/{uid} (결재 위임) ----------------
@@ -320,7 +323,8 @@ service cloud.firestore {
         && request.resource.data.reason is string
         && request.resource.data.reason.size() <= 200
         && request.resource.data.updatedAt == request.time;
-      allow delete: if isMember() && (request.auth.uid == uid || isAdmin());
+      allow delete: if isAuditedAdmin('delegations/' + uid)
+        || (isMember() && request.auth.uid == uid);
     }
 
     /* ---------------- approvals/{no} (전자결재) ----------------
@@ -397,7 +401,7 @@ service cloud.firestore {
 
       allow read: if isAdmin() || (isMember() && (isApprovalMember() || isDelegatedTurn()));
       allow create: if isMember() && isValidAuthorWrite(request.resource.data);
-      allow update: if isAdmin()
+      allow update: if isAuditedAdmin('approvals/' + no)
         || (isMember()
             && resource.data.authorUid == request.auth.uid
             && resource.data.bucket == 'drafted'
@@ -426,7 +430,7 @@ service cloud.firestore {
             && request.resource.data.get('approverUids', []).toSet()
                  == resource.data.get('approverUids', []).toSet().union([request.auth.uid].toSet())
             && isValidTransition());
-      allow delete: if isAdmin()
+      allow delete: if isAuditedAdmin('approvals/' + no)
         || (isMember() && resource.data.authorUid == request.auth.uid);
 
       /* 결재 의견 — approvals/{no}/comments/{cid} (notices/tasks 댓글과 동일
@@ -452,8 +456,8 @@ service cloud.firestore {
         allow update: if isMember()
           && resource.data.uid == request.auth.uid
           && request.resource.data.uid == resource.data.uid;
-        allow delete: if isMember()
-          && (resource.data.uid == request.auth.uid || isAdmin());
+        allow delete: if isAuditedAdmin('approvals/' + no + '/comments/' + cid)
+          || (isMember() && resource.data.uid == request.auth.uid);
       }
     }
     /* ---------------- bookings/{id} (회의실·자원 예약) ----------------
@@ -465,11 +469,12 @@ service cloud.firestore {
       allow create: if isMember()
         && (request.resource.data.get('ownerUid', null) == request.auth.uid
             || (isAdmin() && !('ownerUid' in request.resource.data)));
-      allow update: if isAdmin()
+      allow update: if (isAuditedAdmin('bookings/' + id)
+            && request.resource.data.get('ownerUid', null) == resource.data.get('ownerUid', null))
         || (isMember()
             && resource.data.get('ownerUid', null) == request.auth.uid
             && request.resource.data.ownerUid == resource.data.ownerUid);
-      allow delete: if isAdmin()
+      allow delete: if isAuditedAdmin('bookings/' + id)
         || (isMember() && resource.data.get('ownerUid', null) == request.auth.uid);
     }
     /* ---------------- attendance/{uid} (본인 출퇴근) ----------------
@@ -578,14 +583,16 @@ service cloud.firestore {
       allow read: if isMember();
       allow create: if isMember()
         && request.resource.data.owner == request.auth.uid;
-      // 생성자 본인 또는 관리자만 수정·삭제. update는 수정 후에도 owner가
-      // 그대로여야 함 — 아니면 본인 일정의 owner를 다른 사람으로 바꿔
-      // 소유권을 강제로 떠넘길 수 있었습니다.
-      allow update: if isAdmin()
+      // 생성자 본인 또는 (감사 로그와 함께) 관리자만 수정·삭제. update는
+      // 수정 후에도 owner가 그대로여야 함 — 아니면 본인 일정의 owner를 다른
+      // 사람으로 바꿔 소유권을 강제로 떠넘길 수 있었습니다. 관리자도 남의
+      // 일정의 owner 는 바꿀 수 없습니다.
+      allow update: if (isAuditedAdmin('events/' + id)
+            && request.resource.data.owner == resource.data.owner)
         || (isMember()
             && resource.data.owner == request.auth.uid
             && request.resource.data.owner == resource.data.owner);
-      allow delete: if isAdmin()
+      allow delete: if isAuditedAdmin('events/' + id)
         || (isMember() && resource.data.owner == request.auth.uid);
     }
 
