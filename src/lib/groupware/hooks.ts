@@ -987,7 +987,15 @@ export function useMyDelegation() {
     if (!isFirebaseConfigured || !uid) return;
     return onSnapshot(
       doc(firebaseDb(), COL.delegations, uid),
-      (snap) => setState({ uid, doc: snap.exists() ? (snap.data() as DelegationDoc) : null }),
+      (snap) => {
+        const d = snap.exists() ? (snap.data() as DelegationDoc) : null;
+        // 이미 끝난 위임은 남겨 둘 이유가 없어 본인이 볼 때 정리합니다 —
+        // 지워지면 이 구독이 다시 null 로 불립니다
+        if (d?.until && d.until.toMillis() <= Date.now()) {
+          deleteDoc(snap.ref).catch(() => {});
+        }
+        setState({ uid, doc: d });
+      },
       () => setState({ uid, doc: null }),
     );
   }, [uid]);

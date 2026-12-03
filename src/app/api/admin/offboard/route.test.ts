@@ -34,6 +34,8 @@ const fakeDb = {
       update: (r: { path: string }, patch: Record<string, unknown>) =>
         ops.push(() => (docs[r.path] = { ...docs[r.path], ...patch })),
       create: (r: { path: string }, data: Record<string, unknown>) => ops.push(() => (docs[r.path] = data)),
+      set: (r: { path: string }, data: Record<string, unknown>) => ops.push(() => (docs[r.path] = data)),
+      delete: (r: { path: string }) => ops.push(() => delete docs[r.path]),
       commit: async () => ops.forEach((op) => op()),
     };
   },
@@ -156,7 +158,7 @@ describe("퇴사 처리", () => {
 
   it("preview 는 아무것도 바꾸지 않고 건수만", async () => {
     const r = await call("adm", { action: "preview", uid: "leaver", successorUid: "succ" });
-    expect(r.json.counts).toEqual({ approvals: 1, tasks: 1, reports: 2, skippedApprovals: ["A2"] });
+    expect(r.json.counts).toEqual({ approvals: 1, tasks: 1, reports: 2, skippedApprovals: ["A2"], delegations: 0 });
     expect(docs["users/leaver"].status).toBe("ACTIVE");
     expect(logs()).toHaveLength(0);
   });
@@ -199,6 +201,39 @@ describe("퇴사 처리", () => {
     expect((await call("adm", { action: "offboard", uid: "leaver", successorUid: "leaver" })).json.error).toBe(
       "successor_invalid",
     );
+  });
+});
+
+describe("결재 위임 해제", () => {
+  const until = (days: number) => ({ toMillis: () => Date.now() + days * 86_400_000 });
+
+  beforeEach(() => {
+    docs["delegations/leaver"] = { delegateUid: "rep", until: until(3) };
+    docs["delegations/rep"] = { delegateUid: "leaver", until: until(3) };
+    docs["delegations/old"] = { delegateUid: "leaver", until: until(-3) };
+    docs["users/old"] = user("old");
+    docs["users/quiet"] = user("quiet", { gwSettings: { toggles: { inboxApproval: false } } });
+    docs["delegations/quiet"] = { delegateUid: "leaver", until: until(3) };
+  });
+
+  it("퇴사자가 건 위임과 퇴사자에게 맡긴 위임을 모두 지운다", async () => {
+    expect((await call("adm", { action: "preview", uid: "leaver" })).json.counts.delegations).toBe(4);
+    await call("adm", { action: "offboard", uid: "leaver", successorUid: "succ" });
+    expect(Object.keys(docs).filter((p) => p.startsWith("delegations/"))).toEqual([]);
+    expect(logs()[0].targets).toEqual(expect.arrayContaining(["delegations/leaver", "delegations/rep"]));
+  });
+
+  it("맡긴 사람에게 알리되, 이미 끝난 위임·알림을 끈 사람은 제외", async () => {
+    await call("adm", { action: "offboard", uid: "leaver", successorUid: "succ" });
+    expect(docs["users/rep/inbox/deleg_released_leaver"]).toMatchObject({ cat: "결재", href: "/approval", readAt: null });
+    expect(docs["users/old/inbox/deleg_released_leaver"]).toBeUndefined();
+    expect(docs["users/quiet/inbox/deleg_released_leaver"]).toBeUndefined();
+  });
+
+  it("위임만 있으면 후임자 없이도 퇴사 처리된다", async () => {
+    docs = { "users/adm": docs["users/adm"], "users/solo": user("solo"), "delegations/solo": { delegateUid: "adm", until: until(1) } };
+    expect((await call("adm", { action: "offboard", uid: "solo" })).status).toBe(200);
+    expect(docs["delegations/solo"]).toBeUndefined();
   });
 });
 

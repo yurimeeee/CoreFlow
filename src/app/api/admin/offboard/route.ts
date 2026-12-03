@@ -21,6 +21,12 @@ import type { UserDoc } from "@/types/user";
  * 넘길 게 있으면 후임자를 반드시 지정해야 합니다 — 그렇지 않으면 결재가
  * 아무도 처리할 수 없는 사람 차례에서 멈춥니다.
  *
+ * 결재 위임도 함께 해제합니다. 퇴사자가 걸어 둔 위임(delegations/{퇴사자})과
+ * 퇴사자에게 맡겨 둔 다른 사람들의 위임 — 퇴사자는 더 이상 대신 결재할 수
+ * 없으니, 맡긴 사람이 위임이 살아 있다고 믿고 자리를 비우지 않도록 위임을
+ * 지우고 받은편지함으로 알립니다. 위임은 인계할 "일"이 아니라 후임자 지정
+ * 여부와는 상관없습니다.
+ *
  * 순서: 상태 변경(+감사 로그) → Auth 차단 → 인계. 인계가 중간에 실패해도
  * 접근은 이미 막혀 있고, 같은 요청을 다시 보내면 남은 인계를 이어서 합니다.
  *
@@ -47,6 +53,8 @@ interface Handover {
   skipped: string[];
   tasks: { ref: DocumentReference; patch: Record<string, unknown> }[];
   reports: { ref: DocumentReference; patch: Record<string, unknown> }[];
+  /** 해제할 결재 위임 — notify 는 퇴사자에게 맡겨 둔(아직 끝나지 않은) 위임의 주인 */
+  delegations: { ref: DocumentReference; notify: string | null }[];
 }
 
 function counts(h: Handover) {
@@ -55,8 +63,12 @@ function counts(h: Handover) {
     tasks: h.tasks.length,
     reports: h.reports.length,
     skippedApprovals: h.skipped,
+    delegations: h.delegations.length,
   };
 }
+
+const millis = (t: unknown) =>
+  t && typeof (t as { toMillis?: unknown }).toMillis === "function" ? (t as { toMillis(): number }).toMillis() : 0;
 
 /**
  * 넘길 일 목록. 후임자가 없으면(preview) 건수 계산용 임시 후임자로
@@ -65,14 +77,22 @@ function counts(h: Handover) {
 async function planHandover(db: Firestore, target: UserDoc, to: Successor | null): Promise<Handover> {
   const from = target.uid;
   const who: Successor = to ?? { uid: "", name: "", position: "", teamId: null };
-  const [byList, byCurrent, tasks, reports] = await Promise.all([
+  const [byList, byCurrent, tasks, reports, delegatedToMe, myDelegation] = await Promise.all([
     db.collection("approvals").where("approverUids", "array-contains", from).get(),
     db.collection("approvals").where("currentApproverUid", "==", from).get(),
     db.collection("tasks").where("assigneeId", "==", from).get(),
     db.collection("users").where("managerId", "==", from).get(),
+    db.collection("delegations").where("delegateUid", "==", from).get(),
+    db.doc(`delegations/${from}`).get(),
   ]);
 
-  const h: Handover = { approvals: [], skipped: [], tasks: [], reports: [] };
+  const h: Handover = { approvals: [], skipped: [], tasks: [], reports: [], delegations: [] };
+  const now = Date.now();
+  if (myDelegation.exists) h.delegations.push({ ref: db.doc(`delegations/${from}`), notify: null });
+  for (const d of delegatedToMe.docs) {
+    if (d.id === from) continue;
+    h.delegations.push({ ref: d.ref, notify: millis(d.data().until) > now ? d.id : null });
+  }
   const seen = new Set<string>();
   for (const d of [...byList.docs, ...byCurrent.docs]) {
     if (seen.has(d.id)) continue;
@@ -101,6 +121,33 @@ async function commitHandover(db: Firestore, h: Handover) {
     for (const w of writes.slice(i, i + BATCH_LIMIT)) batch.update(w.ref, w.patch);
     await batch.commit();
   }
+}
+
+/**
+ * 결재 위임 해제 + 맡긴 사람에게 알림. 알림은 같은 key 로 덮어써서 다시
+ * 실행해도 한 번만 남고, 받는 사람이 결재 알림을 껐거나 재직 중이 아니면
+ * 보내지 않습니다(/api/notifications 와 같은 기준).
+ */
+async function releaseDelegations(db: Firestore, h: Handover, target: UserDoc, actorUid: string) {
+  if (h.delegations.length === 0) return;
+  const batch = db.batch();
+  for (const d of h.delegations) {
+    batch.delete(d.ref);
+    if (!d.notify) continue;
+    const owner = (await db.doc(`users/${d.notify}`).get()).data() as UserDoc | undefined;
+    if (owner?.status !== "ACTIVE" || owner.gwSettings?.toggles?.inboxApproval === false) continue;
+    batch.set(db.doc(`users/${d.notify}/inbox/deleg_released_${target.uid}`), {
+      cat: "결재",
+      title: `${target.name}님이 퇴사해 결재 위임이 해제되었습니다`,
+      desc: "자리를 비운다면 전자결재에서 다른 사람에게 다시 위임하세요",
+      href: "/approval",
+      icon: "FileCheck2",
+      actorUid,
+      at: FieldValue.serverTimestamp(),
+      readAt: null,
+    });
+  }
+  await batch.commit();
 }
 
 /** Auth 계정 차단/해제 — 가계정처럼 Auth 계정이 없으면 건너뜁니다 */
@@ -197,10 +244,13 @@ export async function POST(req: Request) {
   batch.create(db.collection("auditLogs").doc(), {
     actorUid: callerUid,
     action: "user.offboard",
-    targets: [`users/${target.uid}`, ...[...plan.approvals, ...plan.tasks, ...plan.reports].map((w) => w.ref.path)],
+    targets: [
+      `users/${target.uid}`,
+      ...[...plan.approvals, ...plan.tasks, ...plan.reports, ...plan.delegations].map((w) => w.ref.path),
+    ],
     summary: successor
-      ? `"${target.name}" 퇴사 처리 · 후임 ${successor.name} (결재 ${plan.approvals.length}, Task ${plan.tasks.length}, 직속 구성원 ${plan.reports.length})`
-      : `"${target.name}" 퇴사 처리`,
+      ? `"${target.name}" 퇴사 처리 · 후임 ${successor.name} (결재 ${plan.approvals.length}, Task ${plan.tasks.length}, 직속 구성원 ${plan.reports.length}, 위임 해제 ${plan.delegations.length})`
+      : `"${target.name}" 퇴사 처리${plan.delegations.length ? ` (위임 해제 ${plan.delegations.length})` : ""}`,
     detail: { successorUid: successor?.uid ?? null, ...counts(plan) },
     at: now,
   });
@@ -213,9 +263,10 @@ export async function POST(req: Request) {
     return fail("auth_disable_failed", 500);
   }
 
-  // 3) 인계
+  // 3) 인계 · 위임 해제
   try {
     await commitHandover(db, plan);
+    await releaseDelegations(db, plan, target, callerUid);
   } catch {
     return fail("handover_incomplete", 500);
   }

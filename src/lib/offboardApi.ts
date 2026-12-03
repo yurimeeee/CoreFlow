@@ -10,6 +10,8 @@ export interface HandoverCounts {
   reports: number;
   /** 후임자가 기안자라 넘기지 못한 결재 문서 번호 */
   skippedApprovals: string[];
+  /** 함께 해제할 결재 위임 (퇴사자가 건 것 + 퇴사자에게 맡긴 것) */
+  delegations: number;
 }
 
 export interface OffboardResponse {

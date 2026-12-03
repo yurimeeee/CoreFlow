@@ -120,13 +120,18 @@ export function OffboardModal({
                 <Loader2 className="size-3.5 animate-spin" />
                 넘길 일을 확인하는 중…
               </span>
-            ) : total === 0 && preview.skippedApprovals.length === 0 ? (
+            ) : total === 0 && preview.skippedApprovals.length === 0 && !preview.delegations ? (
               <p className="text-muted-foreground">넘길 결재·Task·직속 구성원이 없습니다.</p>
             ) : (
               <ul className="flex flex-col gap-1 text-secondary-foreground">
                 <li>진행 중 결재의 결재 차례 {preview.approvals}건</li>
                 <li>미완료 Task {preview.tasks}건</li>
                 <li>직속 구성원 {preview.reports}명의 상사 변경</li>
+                {preview.delegations > 0 && (
+                  <li>
+                    결재 위임 {preview.delegations}건 해제 (이 사람에게 위임해 둔 사람에게는 알림이 갑니다)
+                  </li>
+                )}
                 {preview.skippedApprovals.length > 0 && (
                   <li className="font-medium text-[#b45309]">
                     후임자가 기안한 결재 {preview.skippedApprovals.length}건(
