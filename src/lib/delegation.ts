@@ -7,6 +7,7 @@
  * 처리한 사람을 함께 기록합니다. 기간·대상 검증은 firestore.rules 가 합니다.
  */
 import type { Timestamp } from "firebase/firestore";
+import { localDateStr } from "@/lib/utils";
 
 export interface DelegationDoc {
   delegateUid: string;
@@ -48,4 +49,27 @@ export function isActiveDelegation(
   nowMs: number,
 ): boolean {
   return d.from.toMillis() <= nowMs && nowMs < d.until.toMillis();
+}
+
+/** 위임의 마지막 날(로컬 "YYYY-MM-DD") — until 은 그다음 날 00:00 입니다 */
+export function delegationLastDay(untilMs: number): string {
+  return localDateStr(new Date(untilMs - 1));
+}
+
+/**
+ * 위임이 곧 끝나는지 — 마지막 날이 오늘이면 "today", 내일이면 "tomorrow".
+ * 아직 시작하지 않았거나 끝난 위임, 하루짜리 위임의 전날은 null 입니다.
+ */
+export function delegationEnding(
+  d: { fromMs: number; untilMs: number },
+  today: string,
+): "today" | "tomorrow" | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  if (!m) return null;
+  const startOfToday = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (d.fromMs > startOfToday.getTime()) return null;
+  const last = delegationLastDay(d.untilMs);
+  if (last === today) return "today";
+  const tomorrow = localDateStr(new Date(startOfToday.getFullYear(), startOfToday.getMonth(), startOfToday.getDate() + 1));
+  return last === tomorrow ? "tomorrow" : null;
 }

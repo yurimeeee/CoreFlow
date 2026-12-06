@@ -43,9 +43,16 @@ import { pushInbox } from "@/lib/inbox";
 import { getReadIds, saveReadIds } from "@/lib/notificationRead";
 import type { InboxCat } from "@/app/api/notifications/route";
 import { auditedWrite, clip, contentWrite, type AuditEntry } from "./audit";
+import { exceedsBalance, leaveBalanceAt } from "@/lib/leavePolicy";
 import { createGoogleCalendarEvent } from "@/lib/googleCalendar";
 import { localDateStr } from "@/lib/utils";
-import { delegationRange, isActiveDelegation, type DelegationDoc } from "@/lib/delegation";
+import {
+  delegationEnding,
+  delegationLastDay,
+  delegationRange,
+  isActiveDelegation,
+  type DelegationDoc,
+} from "@/lib/delegation";
 import type { UserDoc } from "@/types/user";
 import {
   APPROVAL_ROWS,
@@ -65,8 +72,6 @@ import {
   attendanceDaysPath,
   buildAttendanceRows,
   buildSeed,
-  calculateLeaveBalance,
-  exceedsLeaveBalance,
   chatMessagesPath,
   dmChatId,
   isNoticeUnread,
@@ -1012,6 +1017,7 @@ export function useMyDelegation() {
         reason: input.reason.trim(),
         updatedAt: serverTimestamp(),
       });
+      void pushInbox("delegation_set", uid);
     },
     [uid],
   );
@@ -2165,8 +2171,20 @@ export function useAttendance() {
 /*  휴가 / 초과근무 신청 (leaves/{id})                                   */
 /* ------------------------------------------------------------------ */
 
+/** users/{uid}.joinedAt(Timestamp·Date) → 로컬 "yyyy-mm-dd", 없으면 null */
+export function joinedDateStr(v: unknown): string | null {
+  if (!v) return null;
+  const d =
+    v instanceof Date
+      ? v
+      : typeof (v as { toDate?: unknown }).toDate === "function"
+        ? (v as { toDate(): Date }).toDate()
+        : null;
+  return d && !Number.isNaN(d.getTime()) ? localDateStr(d) : null;
+}
+
 export function useLeaves() {
-  const { authUser } = useAuthUser();
+  const { authUser, profile } = useAuthUser();
   const me = useCurrentUser();
   const uid = authUser?.uid;
   const [remote, setRemote] = React.useState<LeaveDoc[]>([]);
@@ -2192,7 +2210,11 @@ export function useLeaves() {
     return [...remote, ...extra].sort((a, b) => b.order - a.order);
   }, [remote, added]);
 
-  const balance = calculateLeaveBalance(data);
+  const joined = joinedDateStr(profile?.joinedAt);
+  // 오늘이 속한 부여 기간의 현황 — 신청 검사는 balanceAt(신청 시작일)로
+  const today = localDateStr();
+  const balance = React.useMemo(() => leaveBalanceAt(joined, data, today), [joined, data, today]);
+  const balanceAt = React.useCallback((at: string) => leaveBalanceAt(joined, data, at), [joined, data]);
 
   const addLeave = React.useCallback(
     async (input: {
@@ -2234,7 +2256,7 @@ export function useLeaves() {
     }
   }, []);
 
-  return { data, loading, balance, addLeave, cancelLeave };
+  return { data, loading, balance, balanceAt, addLeave, cancelLeave };
 }
 
 /**
@@ -2278,9 +2300,14 @@ export function usePendingLeaves() {
             query(collection(firebaseDb(), COL.leaves), where("uid", "==", target.uid)),
           );
           const userLeaves = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as LeaveDoc);
-          if (exceedsLeaveBalance(target, userLeaves)) {
-            const { remaining } = calculateLeaveBalance(
+          // 신청자의 입사일 기준, 그 휴가가 속한 부여 기간으로 계산합니다
+          const owner = await getDoc(doc(firebaseDb(), COL.users, target.uid));
+          const joined = joinedDateStr(owner.data()?.joinedAt);
+          if (exceedsBalance(joined, target, userLeaves)) {
+            const { remaining } = leaveBalanceAt(
+              joined,
               userLeaves.filter((l) => l.id !== id),
+              target.start,
             );
             throw new Error(
               `${target.who}님의 잔여 연차(${remaining}일)보다 신청 일수(${target.days}일)가 많아 승인할 수 없습니다.`,
@@ -3192,8 +3219,23 @@ function inboxTime(t: Timestamp | null) {
  * 설정 > 알림의 서비스 내 알림 토글을 끄면 해당 종류는 보이지 않습니다
  * (받은편지함은 서버가 아예 쓰지 않음).
  */
+/** 오늘 날짜(로컬 "YYYY-MM-DD") — 자정에 한 번 바뀝니다 (useNow 처럼 매초 렌더하지 않음) */
+function useToday(): string {
+  const [today, setToday] = React.useState(() => localDateStr());
+  React.useEffect(() => {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const t = setTimeout(() => setToday(localDateStr()), next.getTime() - now.getTime() + 1000);
+    return () => clearTimeout(t);
+  }, [today]);
+  return today;
+}
+
 export function useNotifications() {
   const { data: approvals, actingFor } = useApprovals();
+  const { delegation } = useMyDelegation();
+  const { nameOf } = useOrgPeople();
+  const today = useToday();
   const { data: notices } = useNotices();
   const me = useCurrentUser();
   const { profile } = useAuthUser();
@@ -3254,13 +3296,32 @@ export function useNotifications() {
             to: `/notice/${n.id}`,
             icon: "Megaphone",
           }));
-    return { ap, no };
-  }, [approvals, notices, me, approvalOn, noticeOn, actingFor]);
+    // 내가 걸어 둔 결재 위임이 내일·오늘 끝나면 — 복귀 후 결재를 다시 챙기도록
+    const ending =
+      approvalOn && delegation?.from && delegation.until
+        ? delegationEnding({ fromMs: delegation.from.toMillis(), untilMs: delegation.until.toMillis() }, today)
+        : null;
+    const dg =
+      ending && delegation
+        ? [
+            {
+              id: `dg-${delegation.until.toMillis()}-${ending}`,
+              cat: "결재" as const,
+              title: `결재 위임이 ${ending === "today" ? "오늘" : "내일"} 끝납니다`,
+              desc: `${nameOf(delegation.delegateUid)}님 대리 결재 · ${delegationLastDay(delegation.until.toMillis()).replaceAll("-", ".")}까지`,
+              time: ending === "today" ? "오늘" : "내일",
+              to: "/approval",
+              icon: "UserCheck",
+            },
+          ]
+        : [];
+    return { ap, no, dg };
+  }, [approvals, notices, me, approvalOn, noticeOn, actingFor, delegation, today, nameOf]);
 
   // 더 이상 목록에 없는(처리했거나 밀려난) 항목 id 는 저장에서 걸러 용량이 늘지 않게
   React.useEffect(() => {
     if (!me.uid) return;
-    const ids = new Set([...derived.ap, ...derived.no].map((n) => n.id));
+    const ids = new Set([...derived.ap, ...derived.dg, ...derived.no].map((n) => n.id));
     saveReadIds(me.uid, Object.keys(read).filter((id) => ids.has(id)));
   }, [read, me.uid, derived]);
 
@@ -3277,7 +3338,7 @@ export function useNotifications() {
     }));
     const mark = <T extends { id: string }>(n: T) => ({ ...n, unread: !read[n.id] });
     // 처리할 일(결재 차례)을 맨 위에, 그다음 최신 받은편지함, 안 읽은 공지
-    return [...derived.ap.map(mark), ...box, ...derived.no.map(mark)];
+    return [...derived.ap.map(mark), ...derived.dg.map(mark), ...box, ...derived.no.map(mark)];
   }, [derived, inboxDocs, read]);
 
   const markRead = React.useCallback(

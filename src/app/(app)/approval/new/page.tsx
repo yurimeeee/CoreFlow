@@ -45,7 +45,9 @@ import {
   useCurrentUser,
   useLeaves,
   useOrgPeople,
+  useWorkspace,
 } from "@/lib/groupware/hooks";
+import { resolveApprovalLine, sanitizeLines } from "@/lib/approvalLine";
 import { GwCard } from "@/components/app/primitives";
 
 /** 임시저장 폼의 원본 입력 스냅샷 — "이어서 작성" 복원용 */
@@ -163,7 +165,7 @@ function DraftPageClient() {
   const me = useCurrentUser();
   const { createApproval } = useApprovals();
   const { doc: editDoc, loading: editLoading } = useApprovalDoc(editNo ?? "");
-  const { balance: leaveBalance } = useLeaves();
+  const { balanceAt: leaveBalanceAt } = useLeaves();
   const { people } = useOrgPeople();
 
   const [form, setForm] = React.useState("지출결의서");
@@ -180,20 +182,37 @@ function DraftPageClient() {
         86_400_000,
     ) + 1,
   );
-  // /attendance의 빠른 연차 신청 모달(LeaveRequestModal)과 동일 기준으로 잔여
-  // 연차 부족을 검사합니다 — LEAVE_TYPES_COUNTED(연차/반차)에 속하지 않는
-  // 경조·병가는 잔여 연차를 차감하지 않으므로 검사 대상에서 제외합니다.
+  // /attendance의 빠른 연차 신청 모달(LeaveRequestModal)과 동일 기준 — 휴가
+  // 시작일이 속한 부여 기간(입사일 기준)의 잔여로 검사하고, 잔여를 차감하지
+  // 않는 경조·병가는 제외합니다.
+  const leaveRemaining = leaveBalanceAt(leaveStart).remaining;
   const leaveOverBalance =
     form === "휴가신청서" &&
     LEAVE_TYPES_COUNTED.includes(leaveKind) &&
-    leaveKind !== "반차" &&
-    leaveDays > leaveBalance.remaining;
+    (leaveKind === "반차" ? 0.5 : leaveDays) > leaveRemaining;
   const [reportKind, setReportKind] = React.useState("주간");
   const [shift, setShift] = React.useState("08:00 – 17:00");
   const [text, setText] = React.useState<Record<string, string>>({});
   const [expense, setExpense] = React.useState(EXPENSE_ROWS);
   const [purchase, setPurchase] = React.useState(PURCHASE_ROWS);
   const [approvers, setApprovers] = React.useState<{ uid: string; label: string }[]>([]);
+  // 양식별 기본 결재선(관리자 설정) — 기안자가 결재선을 손대기 전까지는 양식을
+  // 바꾸거나 조직 정보가 늦게 도착할 때마다 다시 채웁니다. 임시저장 이어쓰기는
+  // 저장해 둔 결재선을 그대로 씁니다.
+  const { data: workspace } = useWorkspace();
+  const lineSettings = React.useMemo(() => sanitizeLines(workspace.approvalLines), [workspace.approvalLines]);
+  const defaultsFor = (f: string) => resolveApprovalLine(lineSettings[f], me.uid, people);
+  const defaultLine = defaultsFor(form);
+  const [lineTouched, setLineTouched] = React.useState(!!editNo);
+  const [lineFilledFor, setLineFilledFor] = React.useState("");
+  const lineKey = `${form}|${defaultLine.map((a) => a.uid).join(",")}`;
+  if (!lineTouched && lineFilledFor !== lineKey) {
+    setLineFilledFor(lineKey);
+    setApprovers(defaultLine);
+  }
+  const sameLine = (a: { uid: string }[], b: { uid: string }[]) =>
+    a.length === b.length && a.every((x, i) => x.uid === b[i].uid);
+  const usingDefault = defaultLine.length > 0 && sameLine(approvers, defaultLine);
   const [approverQuery, setApproverQuery] = React.useState("");
   const [approverOpen, setApproverOpen] = React.useState(false);
   const [saving, setSaving] = React.useState<null | "draft" | "submit">(null);
@@ -290,6 +309,7 @@ function DraftPageClient() {
 
   const addApprover = (p: (typeof people)[number]) => {
     const label = `${p.name} ${p.role}`;
+    setLineTouched(true);
     setApprovers((prev) =>
       prev.some((a) => a.uid === p.id) ? prev : [...prev, { uid: p.id, label }],
     );
@@ -581,7 +601,11 @@ function DraftPageClient() {
           return (
             <button
               key={f.name}
-              onClick={() => setForm(f.name)}
+              onClick={() => {
+                // 기본 결재선 그대로였다면 새 양식의 기본 결재선으로 바꿉니다
+                if (!lineTouched || sameLine(approvers, defaultLine)) setLineTouched(false);
+                setForm(f.name);
+              }}
               className={cn(
                 "flex h-8.5 items-center gap-1.5 rounded-[9px] border px-3 text-[12.5px] font-semibold transition-colors",
                 active
@@ -621,6 +645,21 @@ function DraftPageClient() {
             <span className="text-[12.5px] font-semibold tracking-[-0.01em]">
               결재선
             </span>
+            {usingDefault && (
+              <span style={pill("#f0fdf4", "#15803d")}>기본 결재선</span>
+            )}
+            {defaultLine.length > 0 && !usingDefault && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLineTouched(false);
+                  setLineFilledFor("");
+                }}
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-accent"
+              >
+                기본 결재선으로
+              </button>
+            )}
             <span className="ml-auto text-[11px] text-muted-foreground">
               기안 →{" "}
               {approvers.length
@@ -644,7 +683,10 @@ function DraftPageClient() {
                 <button
                   type="button"
                   onClick={() =>
-                    setApprovers((p) => p.filter((x) => x.uid !== a.uid))
+                  {
+                    setLineTouched(true);
+                    setApprovers((p) => p.filter((x) => x.uid !== a.uid));
+                  }
                   }
                   className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-secondary-foreground"
                 >
@@ -888,7 +930,7 @@ function DraftPageClient() {
                         leaveOverBalance ? "text-[#b91c1c]" : "text-[#6366f1]",
                       )}
                     >
-                      잔여 {leaveBalance.remaining}일
+                      잔여 {leaveRemaining}일
                     </span>
                     {leaveOverBalance && (
                       <span className="ml-auto text-[11.5px] font-semibold text-[#b91c1c]">

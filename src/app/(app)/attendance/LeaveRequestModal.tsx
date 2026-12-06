@@ -4,6 +4,7 @@ import * as React from "react";
 import { Palmtree, Timer, X } from "lucide-react";
 import { cn, localDateStr } from "@/lib/utils";
 import { LEAVE_TYPES_COUNTED } from "@/lib/groupware/firestore";
+import type { LeaveBalance } from "@/lib/leavePolicy";
 
 type Submit = {
   kind: string;
@@ -20,12 +21,13 @@ const input =
 
 export function LeaveRequestModal({
   mode,
-  remaining,
+  balanceAt,
   onClose,
   onSubmit,
 }: {
   mode: "leave" | "overtime";
-  remaining: number;
+  /** 그 날짜가 속한 연차 부여 기간의 현황 (입사일 기준) */
+  balanceAt: (date: string) => LeaveBalance;
   onClose: () => void;
   onSubmit: (input: Submit) => Promise<void>;
 }) {
@@ -45,11 +47,11 @@ export function LeaveRequestModal({
       ) + 1,
     );
   const days = overtime ? 0 : kind === "반차" ? 0.5 : spanDays;
-  // 연차 잔여 부족 검사는 실제로 잔여일수에서 차감되는 종류(LEAVE_TYPES_COUNTED)에만
-  // 적용 — 경조·병가는 잔여 연차와 무관하므로 빼야 함(반차는 기존과 동일하게 제외).
+  // 휴가 시작일이 속한 부여 기간의 잔여로 검사합니다(입사 기념일을 넘기면 새 기간).
+  // 차감되는 종류(연차·반차)에만 적용 — 경조·병가는 잔여 연차와 무관합니다.
+  const remaining = balanceAt(start).remaining;
   const overBalance =
     !overtime &&
-    kind !== "반차" &&
     LEAVE_TYPES_COUNTED.includes(kind) &&
     days > remaining;
   const valid =

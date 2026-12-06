@@ -35,10 +35,12 @@ import {
 } from "@/lib/groupware/hooks";
 import { GwCard, PageHeader, Segmented, Toggle } from "@/components/app/primitives";
 import { AttendanceExportModal } from "@/components/attendance/AttendanceExportModal";
+import { periodLabel, periodLastDay } from "@/lib/leavePolicy";
 import { LeaveRequestModal } from "./LeaveRequestModal";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 const two = (n: number) => String(n).padStart(2, "0");
+const dotDate = (s: string) => s.replaceAll("-", ".");
 const LIMIT = WEEK_LIMIT;
 
 const LEGEND: { label: string; c: string; ring?: boolean }[] = [
@@ -54,7 +56,9 @@ export default function AttendancePage() {
   const now = useNow();
   const { working, inAt, outAt, weekWorked, history, checkIn, checkOut } =
     useAttendance();
-  const { data: leaves, balance, addLeave, cancelLeave } = useLeaves();
+  const { data: leaves, balance, balanceAt, addLeave, cancelLeave } = useLeaves();
+  // 입사 첫 달엔 부여 0일 — 0 으로 나누지 않게
+  const usedPct = balance.total > 0 ? Math.min(100, Math.round((balance.used / balance.total) * 100)) : 0;
   const [cancellingId, setCancellingId] = React.useState<string | null>(null);
   const pending = usePendingLeaves();
   const [exporting, setExporting] = React.useState(false);
@@ -348,7 +352,8 @@ export default function AttendancePage() {
               연차 잔여 현황
             </h3>
             <span className="ml-auto text-[11.5px] text-muted-foreground">
-              {now ? now.getFullYear() : ""} 회계연도
+              {periodLabel(balance.period)} · {dotDate(balance.period.start)} ~{" "}
+              {dotDate(periodLastDay(balance.period))}
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2.5">
@@ -384,16 +389,16 @@ export default function AttendancePage() {
               <div
                 className="bg-primary transition-[width]"
                 style={{
-                  width: `${Math.min(100, Math.round((balance.used / balance.total) * 100))}%`,
+                  width: `${usedPct}%`,
                 }}
               />
             </div>
             <div className="mt-1.5 flex justify-between text-[11.5px] text-muted-foreground">
               <span>
                 사용률{" "}
-                {Math.round((balance.used / balance.total) * 100)}%
+                {usedPct}%
               </span>
-              <span>소멸 예정 {now ? now.getFullYear() : ""}.12.31</span>
+              <span>소멸 예정 {dotDate(periodLastDay(balance.period))}</span>
             </div>
           </div>
           <div className="flex flex-col gap-2 border-t border-[#f1f5f9] pt-3">
@@ -681,7 +686,7 @@ export default function AttendancePage() {
       {leaveModal && (
         <LeaveRequestModal
           mode={leaveModal}
-          remaining={balance.remaining}
+          balanceAt={balanceAt}
           onClose={() => setLeaveModal(null)}
           onSubmit={async (input) => {
             await addLeave(input);

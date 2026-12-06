@@ -27,6 +27,7 @@ import {
 import { ATT_TYPE_COLORS } from "./data";
 import { localDateStr } from "@/lib/utils";
 import { netWorkHours } from "@/lib/attendanceExport";
+import type { ApprovalLines } from "@/lib/approvalLine";
 
 export const COL = {
   teams: "teams",
@@ -397,40 +398,8 @@ export interface LeaveDoc {
   order: number;
 }
 
-/** 연차 부여 기본값 (전용 정책 컬렉션 없음 · 데모 기준) */
-export const ANNUAL_LEAVE_TOTAL = 15;
-
-/** 연차 잔여 계산에 실제로 차감되는 휴가 종류 (초과근무 · 경조 · 병가는 제외) */
-export const LEAVE_TYPES_COUNTED = ["연차", "반차"];
-
-/**
- * 연차 잔여 계산 — 반려되지 않은 연차/반차 신청의 days 합을 총 부여일수에서
- * 차감합니다. useLeaves() 가 구독한 leaves 데이터에 그대로 적용됩니다.
- */
-export function calculateLeaveBalance(
-  leaves: Pick<LeaveDoc, "kind" | "status" | "days">[],
-  total: number = ANNUAL_LEAVE_TOTAL,
-): { total: number; used: number; remaining: number } {
-  const used = leaves
-    .filter((l) => LEAVE_TYPES_COUNTED.includes(l.kind) && l.status !== "반려")
-    .reduce((sum, l) => sum + (l.days || 0), 0);
-  return { total, used, remaining: Math.max(0, total - used) };
-}
-
-/**
- * 관리자 승인 직전 검사 — target 을 승인하면 잔여 연차를 넘어서는지.
- * 신청 화면의 잔여 검사는 클라이언트에서만 이뤄지므로(직접 쓰기로 우회 가능,
- * 동시에 여러 건 신청 가능) 승인 시점에 그 직원의 나머지 신청으로 다시 계산합니다.
- */
-export function exceedsLeaveBalance(
-  target: Pick<LeaveDoc, "id" | "kind" | "days">,
-  userLeaves: Pick<LeaveDoc, "id" | "kind" | "status" | "days">[],
-  total: number = ANNUAL_LEAVE_TOTAL,
-): boolean {
-  if (!LEAVE_TYPES_COUNTED.includes(target.kind)) return false;
-  const others = userLeaves.filter((l) => l.id !== target.id);
-  return (target.days || 0) > calculateLeaveBalance(others, total).remaining;
-}
+/** 연차 잔여에서 차감되는 휴가 종류 — 계산은 src/lib/leavePolicy.ts (입사일 기준) */
+export { COUNTED_LEAVE_KINDS as LEAVE_TYPES_COUNTED } from "@/lib/leavePolicy";
 
 export interface NoticeCommentDoc {
   id: string;
@@ -589,12 +558,14 @@ export interface WorkspaceDoc {
     slack?: WorkspaceWebhookIntegration;
     jandi?: WorkspaceWebhookIntegration;
   };
+  /** 양식별 기본 결재선 — src/lib/approvalLine.ts (관리자 설정 · 기안 화면이 미리 채움) */
+  approvalLines?: ApprovalLines;
 }
 
 /** 텍스트로 편집 가능한 워크스페이스 필드 (rbac·integrations 등 구조 필드 제외) */
 export type WorkspaceTextField = Exclude<
   keyof WorkspaceDoc,
-  "rbac" | "integrations"
+  "rbac" | "integrations" | "approvalLines"
 >;
 
 export const WORKSPACE_FIELD_LABELS: { key: WorkspaceTextField; label: string; placeholder: string }[] = [

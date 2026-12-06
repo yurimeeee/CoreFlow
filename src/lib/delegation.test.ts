@@ -1,6 +1,12 @@
 import { Timestamp } from "firebase/firestore";
 import { describe, expect, it } from "vitest";
-import { delegationError, delegationRange, isActiveDelegation } from "./delegation";
+import {
+  delegationEnding,
+  delegationError,
+  delegationLastDay,
+  delegationRange,
+  isActiveDelegation,
+} from "./delegation";
 
 describe("결재 위임 기간", () => {
   it("끝 날을 포함하도록 다음 날 00:00 까지", () => {
@@ -28,5 +34,27 @@ describe("결재 위임 기간", () => {
     expect(isActiveDelegation(d, 999)).toBe(false);
     expect(isActiveDelegation(d, 1000)).toBe(true);
     expect(isActiveDelegation(d, 2000)).toBe(false);
+  });
+});
+
+describe("위임 종료 알림", () => {
+  const r = delegationRange("2026-12-07", "2026-12-10")!;
+  const d = { fromMs: r.from.getTime(), untilMs: r.until.getTime() };
+
+  it("마지막 날은 until 전날", () => {
+    expect(delegationLastDay(d.untilMs)).toBe("2026-12-10");
+  });
+
+  it("마지막 날 전날은 tomorrow, 당일은 today", () => {
+    expect(delegationEnding(d, "2026-12-08")).toBeNull();
+    expect(delegationEnding(d, "2026-12-09")).toBe("tomorrow");
+    expect(delegationEnding(d, "2026-12-10")).toBe("today");
+    expect(delegationEnding(d, "2026-12-11")).toBeNull();
+  });
+
+  it("아직 시작하지 않은 위임은 알리지 않습니다", () => {
+    const one = delegationRange("2026-12-07", "2026-12-07")!;
+    expect(delegationEnding({ fromMs: one.from.getTime(), untilMs: one.until.getTime() }, "2026-12-06")).toBeNull();
+    expect(delegationEnding({ fromMs: one.from.getTime(), untilMs: one.until.getTime() }, "2026-12-07")).toBe("today");
   });
 });

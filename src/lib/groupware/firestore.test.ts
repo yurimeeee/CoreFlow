@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  ANNUAL_LEAVE_TOTAL,
   buildAttendanceRows,
-  calculateLeaveBalance,
   chatMessagesPath,
   dmChatId,
-  exceedsLeaveBalance,
   losesBookingRace,
   noticeCommentsPath,
   weekStartStr,
@@ -32,60 +29,6 @@ describe("noticeCommentsPath / chatMessagesPath", () => {
 
   it("채팅방 id로 messages 서브컬렉션 경로를 만든다", () => {
     expect(chatMessagesPath("chat-1")).toBe("chats/chat-1/messages");
-  });
-});
-
-describe("calculateLeaveBalance", () => {
-  it("연차/반차 미차감 시 total 그대로 remaining을 반환한다", () => {
-    expect(calculateLeaveBalance([])).toEqual({
-      total: ANNUAL_LEAVE_TOTAL,
-      used: 0,
-      remaining: ANNUAL_LEAVE_TOTAL,
-    });
-  });
-
-  it("승인/대기 상태의 연차·반차 일수를 합산해 차감한다", () => {
-    const balance = calculateLeaveBalance([
-      { kind: "연차", status: "승인", days: 3 },
-      { kind: "반차", status: "대기", days: 0.5 },
-    ]);
-    expect(balance).toEqual({
-      total: ANNUAL_LEAVE_TOTAL,
-      used: 3.5,
-      remaining: ANNUAL_LEAVE_TOTAL - 3.5,
-    });
-  });
-
-  it("반려된 신청은 차감하지 않는다", () => {
-    const balance = calculateLeaveBalance([
-      { kind: "연차", status: "반려", days: 5 },
-    ]);
-    expect(balance.used).toBe(0);
-    expect(balance.remaining).toBe(ANNUAL_LEAVE_TOTAL);
-  });
-
-  it("연차/반차가 아닌 종류(경조·병가·초과근무)는 차감 대상에서 제외한다", () => {
-    const balance = calculateLeaveBalance([
-      { kind: "경조", status: "승인", days: 5 },
-      { kind: "병가", status: "승인", days: 2 },
-      { kind: "초과근무", status: "승인", days: 0 },
-    ]);
-    expect(balance.used).toBe(0);
-  });
-
-  it("총 부여일수보다 많이 차감되어도 remaining은 0 밑으로 내려가지 않는다", () => {
-    const balance = calculateLeaveBalance([
-      { kind: "연차", status: "승인", days: ANNUAL_LEAVE_TOTAL + 10 },
-    ]);
-    expect(balance.remaining).toBe(0);
-  });
-
-  it("total을 직접 지정하면 그 값 기준으로 계산한다", () => {
-    const balance = calculateLeaveBalance(
-      [{ kind: "연차", status: "승인", days: 4 }],
-      10,
-    );
-    expect(balance).toEqual({ total: 10, used: 4, remaining: 6 });
   });
 });
 
@@ -123,27 +66,6 @@ describe("losesBookingRace", () => {
 
   it("숫자가 아닌 id(시드)는 항상 먼저 저장된 것으로 본다", () => {
     expect(losesBookingRace(b("200", 2, 4), [b("seed-1", 3, 5)])).toBe(true);
-  });
-});
-
-describe("exceedsLeaveBalance", () => {
-  const l = (id: string, kind: string, days: number, status: "대기" | "승인" | "반려" = "승인") =>
-    ({ id, kind, days, status });
-
-  it("나머지 신청을 뺀 잔여보다 많으면 true", () => {
-    const target = l("t", "연차", 3, "대기");
-    expect(exceedsLeaveBalance(target, [l("a", "연차", 13), target])).toBe(true);
-    expect(exceedsLeaveBalance(target, [l("a", "연차", 12), target])).toBe(false);
-  });
-
-  it("다른 대기 신청도 잔여에서 차감하고 반려는 제외한다", () => {
-    const target = l("t", "연차", 5, "대기");
-    expect(exceedsLeaveBalance(target, [l("a", "연차", 11, "대기")])).toBe(true);
-    expect(exceedsLeaveBalance(target, [l("a", "연차", 11, "반려")])).toBe(false);
-  });
-
-  it("잔여 연차를 차감하지 않는 종류는 검사하지 않는다", () => {
-    expect(exceedsLeaveBalance(l("t", "병가", 30, "대기"), [l("a", "연차", 15)])).toBe(false);
   });
 });
 

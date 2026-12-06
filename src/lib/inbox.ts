@@ -17,7 +17,8 @@ export async function pushInbox(event: InboxEvent, id: string): Promise<void> {
     await fetch("/api/notifications", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ event, id }),
+      // 기간 같은 날짜를 보낸 사람 시간대로 적도록
+      body: JSON.stringify({ event, id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
   } catch {
     /* 알림은 부가 기능 — 무시 */

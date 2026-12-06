@@ -152,3 +152,36 @@ describe("댓글·멘션 받는 사람", () => {
     expect(mentionedNames("@밥 그리고 @캐롤, @밥")).toEqual(["밥", "캐롤"]);
   });
 });
+
+describe("결재 위임 알림", () => {
+  const ts = (iso: string) => ({ toMillis: () => Date.parse(iso) });
+
+  beforeEach(() => {
+    docs["delegations/alice"] = {
+      delegateUid: "bob",
+      // KST 12/8 00:00 ~ 12/13 00:00 → 12.08 ~ 12.12
+      from: ts("2099-12-07T15:00:00Z"),
+      until: ts("2099-12-12T15:00:00Z"),
+      reason: "해외 출장",
+    };
+  });
+
+  it("위임받은 사람에게 호출자 시간대 기준 기간과 함께", async () => {
+    const r = await call("alice", { event: "delegation_set", id: "alice", tz: "Asia/Seoul" });
+    expect(r.json).toEqual({ ok: true, delivered: 1 });
+    expect(inbox("bob")[0]).toMatchObject({
+      title: "앨리스님이 결재를 위임했습니다",
+      desc: "12.08 ~ 12.12 · 해외 출장",
+      href: "/approval",
+    });
+    // 같은 위임은 한 번만
+    await call("alice", { event: "delegation_set", id: "alice", tz: "Asia/Seoul" });
+    expect(inbox("bob")).toHaveLength(1);
+  });
+
+  it("남의 위임은 알릴 수 없고, 끝난 위임은 보내지 않습니다", async () => {
+    expect((await call("bob", { event: "delegation_set", id: "alice" })).status).toBe(403);
+    docs["delegations/alice"].until = ts("2000-01-01T00:00:00Z");
+    expect((await call("alice", { event: "delegation_set", id: "alice" })).json.delivered).toBe(0);
+  });
+});

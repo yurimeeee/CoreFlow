@@ -31,6 +31,7 @@ import {
   Users,
   Webhook,
   X,
+  Route,
 } from "lucide-react";
 import { updatePassword } from "firebase/auth";
 import { toast } from "sonner";
@@ -65,6 +66,7 @@ import {
 } from "@/components/settings/TwoFactorSetup";
 import { WebhookIntegrationCard } from "@/components/settings/WebhookIntegrationCard";
 import { AuditLogPanel } from "@/components/settings/AuditLogPanel";
+import { ApprovalLineSettings } from "@/components/settings/ApprovalLineSettings";
 import { GoogleCalendarConnect } from "@/components/settings/GoogleCalendarConnect";
 import { GoogleDriveConnect } from "@/components/settings/GoogleDriveConnect";
 
@@ -75,6 +77,7 @@ type Tab =
   | "company"
   | "members"
   | "integration"
+  | "approvalLine"
   | "audit";
 
 const PERSONAL_TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
@@ -86,6 +89,7 @@ const ADMIN_TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "company", label: "회사 정보", icon: Building2 },
   { key: "members", label: "권한 / 멤버 관리", icon: Users },
   { key: "integration", label: "연동 서비스", icon: Plug },
+  { key: "approvalLine", label: "기본 결재선", icon: Route },
   { key: "audit", label: "감사 로그", icon: History },
 ];
 
@@ -908,6 +912,8 @@ export default function SettingsPage() {
           )}
 
           {activeTab === "company" && <CompanyInfoCard />}
+
+          {activeTab === "approvalLine" && <ApprovalLineSettings />}
 
           {activeTab === "audit" && <AuditLogPanel />}
 

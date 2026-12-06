@@ -3,6 +3,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { firebaseAdmin } from "@/lib/firebaseAdmin";
 import type { ApprovalDoc, LeaveDoc, NoticeDoc, TaskDoc } from "@/lib/groupware/firestore";
 import type { UserDoc } from "@/types/user";
+import { isValidTimeZone } from "@/lib/attendanceExport";
 
 /**
  * 알림 센터 받은편지함 — users/{받는 사람}/inbox/{key}.
@@ -22,11 +23,18 @@ import type { UserDoc } from "@/types/user";
  * - task_assigned     만든 사람·관리자가 담당자 지정 → 담당자
  * - comment_added     댓글 작성 → 문서 관계자 + @이름 멘션(Task·공지만)
  *   id 는 "tasks:{id}:{댓글 id}" 형식 (approvals·notices 도 같음)
+ * - delegation_set    결재 위임 저장 → 위임받은 사람. id 는 위임한 사람(호출자) uid,
+ *   기간 표시는 body.tz(호출자 시간대) 기준
  */
 
-export type InboxEvent = "approval_decided" | "leave_decided" | "task_assigned" | "comment_added";
+export type InboxEvent =
+  | "approval_decided"
+  | "leave_decided"
+  | "task_assigned"
+  | "comment_added"
+  | "delegation_set";
 
-const EVENTS: InboxEvent[] = ["approval_decided", "leave_decided", "task_assigned", "comment_added"];
+const EVENTS: InboxEvent[] = ["approval_decided", "leave_decided", "task_assigned", "comment_added", "delegation_set"];
 
 export type InboxCat = "결재" | "근태" | "Task" | "공지";
 
@@ -83,7 +91,24 @@ export function mentionedNames(body: string): string[] {
   return [...names].slice(0, MAX_MENTIONS);
 }
 
-async function buildItems(db: Firestore, event: InboxEvent, id: string, uid: string, me: UserDoc): Promise<Item[]> {
+/** ms → 그 시간대의 "MM.DD" */
+function mmdd(ms: number, tz: string) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "2-digit", day: "2-digit" }).formatToParts(ms);
+  const get = (t: string) => p.find((x) => x.type === t)?.value ?? "";
+  return `${get("month")}.${get("day")}`;
+}
+
+const millis = (t: unknown) =>
+  t && typeof (t as { toMillis?: unknown }).toMillis === "function" ? (t as { toMillis(): number }).toMillis() : null;
+
+async function buildItems(
+  db: Firestore,
+  event: InboxEvent,
+  id: string,
+  uid: string,
+  me: UserDoc,
+  tz: string,
+): Promise<Item[]> {
   switch (event) {
     case "approval_decided": {
       const a = await getDocData<ApprovalDoc>(db, `approvals/${id}`);
@@ -165,6 +190,32 @@ async function buildItems(db: Firestore, event: InboxEvent, id: string, uid: str
       ];
     }
 
+    case "delegation_set": {
+      // 내 위임만 알릴 수 있습니다
+      if (id !== uid) throw new Forbidden();
+      const d = await getDocData<{ delegateUid?: string; from?: unknown; until?: unknown; reason?: string }>(
+        db,
+        `delegations/${uid}`,
+      );
+      const from = millis(d.from);
+      const until = millis(d.until);
+      if (!d.delegateUid || from == null || until == null || until <= Date.now()) return [];
+      // until 은 마지막 날 다음 날 00:00 — 1ms 빼면 마지막 날
+      const period = `${mmdd(from, tz)} ~ ${mmdd(until - 1, tz)}`;
+      return [
+        {
+          to: d.delegateUid,
+          key: `dg_${uid}_${from}_${until}_${d.delegateUid}`,
+          toggle: "inboxApproval",
+          cat: "결재",
+          title: `${me.name}님이 결재를 위임했습니다`,
+          desc: [period, d.reason && clip(d.reason, 40)].filter(Boolean).join(" · "),
+          href: "/approval",
+          icon: "UserCheck",
+        },
+      ];
+    }
+
     case "comment_added": {
       const [parent, pid, cid] = id.split(":");
       if (!(parent in PARENTS) || !pid || !cid) throw new Forbidden();
@@ -233,7 +284,7 @@ export async function POST(req: Request) {
     return fail("unauthenticated", 401);
   }
 
-  let body: { event?: string; id?: string };
+  let body: { event?: string; id?: string; tz?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -244,6 +295,8 @@ export async function POST(req: Request) {
   if (!EVENTS.includes(event)) return fail("unsupported_event", 400);
   if (typeof id !== "string" || !/^[\w.:-]{1,200}$/.test(id)) return fail("invalid_body", 400);
 
+  const tz = typeof body.tz === "string" && isValidTimeZone(body.tz) ? body.tz : "Asia/Seoul";
+
   const db = admin.db;
   // firestore.rules 의 isMember() 와 같은 기준 (2FA 통과 포함)
   const me = await getUser(db, uid);
@@ -252,7 +305,7 @@ export async function POST(req: Request) {
 
   let items: Item[];
   try {
-    items = await buildItems(db, event, id, uid, me);
+    items = await buildItems(db, event, id, uid, me, tz);
   } catch (e) {
     if (e instanceof Forbidden) return fail("forbidden", 403);
     return fail("internal", 500);

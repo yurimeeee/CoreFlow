@@ -24,6 +24,7 @@ import {
   SquareCheck,
   SquarePlus,
   Timer,
+  UserCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NOTIF_CAT_COLORS } from "@/lib/groupware/data";
@@ -43,6 +44,7 @@ const NOTIF_ICONS: Record<string, React.ElementType> = {
   Timer,
   CircleCheck,
   CalendarClock,
+  UserCheck,
 };
 
 const NOTIF_TABS = ["전체", "결재", "Task", "근태", "공지"];
