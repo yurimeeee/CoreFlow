@@ -212,32 +212,20 @@ export const NOTIF_CAT_COLORS: Record<string, [string, string, string]> = {
 /* ---------------- 설정 ---------------- */
 
 /**
- * 권한 행렬 — 기능(행) × 역할(열).
- * cells 값: 0 = 없음 · 1 = 부분 허용 · 2 = 허용.
- * 아래 값은 권장 기본값이며, `workspace/main.rbac` 에 저장된 오버라이드가 있으면 그쪽을 씁니다.
+ * 권한 안내 — 실제 권한은 firestore.rules 가 역할(관리자 = SUPER_ADMIN·ADMIN /
+ * 구성원 = MEMBER)로 정하며, 이 표는 그 내용을 읽기 전용으로 보여줄 뿐입니다.
+ * 규칙을 바꾸면 여기도 함께 고쳐 주세요.
  */
-export const RBAC_ROWS: {
-  key: string;
-  label: string;
-  hint: string;
-  cells: number[];
-}[] = [
-  { key: "workspace", label: "워크스페이스 설정 변경", hint: "회사 정보 · 보안 정책 · 연동", cells: [2, 1, 0, 0] },
-  { key: "members", label: "멤버 초대 및 권한 부여", hint: "계정 승인 · 역할 변경", cells: [2, 2, 0, 0] },
-  { key: "approvalForms", label: "전자결재 양식 관리", hint: "양식 생성 · 결재선 정책", cells: [2, 2, 1, 0] },
-  { key: "attendanceApprove", label: "부서 근태 조회 및 승인", hint: "팀원 출퇴근 · 연차 승인", cells: [2, 2, 2, 0] },
-  { key: "notice", label: "공지사항 작성 및 고정", hint: "전사 공지 · 필독 지정", cells: [2, 2, 1, 0] },
-  { key: "selfService", label: "개인 근태 · 결재 사용", hint: "본인 문서 상신 및 조회", cells: [2, 2, 2, 2] },
+export const PERMISSION_ROWS: { label: string; hint: string; admin: string; member: string }[] = [
+  { label: "회사 정보 · 연동 · 기본 결재선", hint: "설정의 관리자 탭", admin: "허용", member: "-" },
+  { label: "가입 승인 · 초대 · 역할 변경", hint: "계정 상태와 역할", admin: "허용", member: "-" },
+  { label: "팀 편제 · 구성원 배정 · 퇴사 처리", hint: "조직도", admin: "허용", member: "-" },
+  { label: "연차 · 초과근무 승인, 근태 내보내기", hint: "출퇴근 관리", admin: "허용", member: "본인 신청 · 조회" },
+  { label: "결재 문서 열람", hint: "전자결재", admin: "전체", member: "기안 · 결재선 · 위임받은 문서" },
+  { label: "남의 Task · 댓글 · 예약 · 일정 수정 · 삭제", hint: "감사 로그에 기록", admin: "허용", member: "본인 것만" },
+  { label: "공지 작성 · 댓글", hint: "공지사항", admin: "허용", member: "허용" },
+  { label: "감사 로그 조회", hint: "설정 → 감사 로그", admin: "허용", member: "-" },
 ];
-
-export const ROLE_COLS = ["Super Admin", "Admin", "Manager", "Member"];
-
-/** RBAC_ROWS 의 권장 기본값을 { rowKey: cells[] } 형태로 */
-export const DEFAULT_RBAC: Record<string, number[]> = Object.fromEntries(
-  RBAC_ROWS.map((r) => [r.key, [...r.cells]]),
-);
-
-export const RBAC_CELL_LABELS = ["없음", "부분", "허용"];
 
 export const PENDING_MEMBERS: {
   name: string; role: string; email: string; dept: string; requested: string;
@@ -254,10 +242,13 @@ export const COMPANY_FIELDS: { label: string; value: string }[] = [
 
 /** 접속 기기 목록은 실제 데이터(Firestore `sessions` 컬렉션, useSessions())로 대체됨 */
 
-/** 알림 종류(키·라벨)만 유지 — on 기본값과 webhook 연동 상태는 계정별 실데이터 */
+/**
+ * 개인이 끌 수 있는 알림 — 실제로 동작하는 서비스 내 알림만 둡니다. (예전에
+ * 있던 이메일·개인 웹훅 토글은 발송 기능 없이 저장만 돼서 뺐습니다. 회사
+ * 채널 웹훅은 관리자 설정 → 연동 서비스.)
+ */
 export const NOTIFY_GROUPS: {
   title: string; desc: string; icon: string; bg: string; color: string;
-  webhook?: string;
   rows: { key: string; label: string; hint: string; on: boolean }[];
 }[] = [
   {
@@ -269,22 +260,6 @@ export const NOTIFY_GROUPS: {
       { key: "inboxAttendance", label: "근태", hint: "연차 · 초과근무 신청의 승인 · 반려", on: true },
       { key: "inboxNotice", label: "공지사항", hint: "읽지 않은 공지", on: true },
       { key: "inboxMention", label: "Task · 댓글 · 멘션", hint: "담당자 지정 · 내 문서의 새 댓글 · @이름 멘션", on: true },
-    ],
-  },
-  {
-    title: "이메일 알림", desc: "로그인 계정 이메일로 발송됩니다", icon: "Mail", bg: "#ecfeff", color: "#0e7490",
-    rows: [
-      { key: "mailApproval", label: "결재 요청", hint: "결재 대기 문서 발생 시 즉시 발송", on: false },
-      { key: "mailNotice", label: "공지사항", hint: "전사 공지 등록 시 요약 발송", on: false },
-      { key: "mailWeekly", label: "주간 근태 리포트", hint: "매주 월요일 09:00 발송", on: false },
-    ],
-  },
-  {
-    title: "외부 메신저 웹훅", desc: "연동한 메신저 채널로 전송", icon: "Webhook", bg: "#f5f3ff", color: "#6d28d9",
-    rows: [
-      { key: "hookApproval", label: "결재 요청", hint: "멘션과 함께 채널에 전송", on: false },
-      { key: "hookAttendance", label: "출퇴근", hint: "팀 채널 데일리 체크인 전송", on: false },
-      { key: "hookNotice", label: "공지사항", hint: "필독 공지만 전송", on: false },
     ],
   },
 ];

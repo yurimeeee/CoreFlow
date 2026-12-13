@@ -71,6 +71,7 @@ export interface UserDoc {
      * 서버가 twoFactorId 로 옮겨 줄 때만 참고합니다.
      */
     twoFA?: boolean;
+    /** 예전 언어 · 타임존 선택값 — 쓰이지 않아 화면에서 뺐습니다 */
     lang?: string;
     tz?: string;
   };

@@ -12,15 +12,12 @@ import {
   Laptop,
   Loader2,
   Lock,
-  Mail,
   MessageSquare,
   MessagesSquare,
-  Minus,
   Monitor,
   Moon,
   PenLine,
   Plug,
-  RotateCcw,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -29,8 +26,6 @@ import {
   User,
   UserPlus,
   Users,
-  Webhook,
-  X,
   Route,
 } from "lucide-react";
 import { updatePassword } from "firebase/auth";
@@ -40,11 +35,8 @@ import { firebaseAuth } from "@/lib/firebase";
 import { useThemeMode } from "@/hooks/useThemeMode";
 import type { ThemeMode } from "@/lib/theme";
 import {
-  DEFAULT_RBAC,
   NOTIFY_GROUPS,
-  RBAC_CELL_LABELS,
-  RBAC_ROWS,
-  ROLE_COLS,
+  PERMISSION_ROWS,
 } from "@/lib/groupware/data";
 import { WORKSPACE_FIELD_LABELS } from "@/lib/groupware/firestore";
 import {
@@ -57,7 +49,7 @@ import {
   useIntegrationSecrets,
   useWorkspace,
 } from "@/lib/groupware/hooks";
-import { avatarStyle, pill } from "@/lib/groupware/ui";
+import { avatarStyle } from "@/lib/groupware/ui";
 import { GwCard } from "@/components/app/primitives";
 import {
   TwoFactorBackupCodesModal,
@@ -93,7 +85,7 @@ const ADMIN_TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "audit", label: "감사 로그", icon: History },
 ];
 
-const NOTIFY_ICONS: Record<string, React.ElementType> = { Bell, Mail, Webhook };
+const NOTIFY_ICONS: Record<string, React.ElementType> = { Bell };
 const SESSION_ICONS: Record<string, React.ElementType> = {
   Laptop,
   Smartphone,
@@ -130,11 +122,7 @@ NOTIFY_GROUPS.forEach((g) => g.rows.forEach((r) => (DEFAULT_TOGGLES[r.key] = r.o
 
 interface Edits {
   name?: string;
-  email?: string;
   toggles?: Record<string, boolean>;
-  lang?: string;
-  tz?: string;
-  rbac?: Record<string, number[]>;
   saving?: boolean;
   touched?: boolean;
 }
@@ -143,13 +131,6 @@ const THEME_OPTIONS: { key: ThemeMode; label: string; icon: React.ElementType }[
   { key: "light", label: "라이트", icon: Sun },
   { key: "dark", label: "다크", icon: Moon },
   { key: "system", label: "시스템 설정", icon: Monitor },
-];
-
-const LANGS = ["한국어 (Korean)", "English", "日本語"];
-const TIMEZONES = [
-  "(GMT+09:00) 서울",
-  "(GMT+00:00) UTC",
-  "(GMT-08:00) 로스앤젤레스",
 ];
 
 function relTime(ms: number): string {
@@ -192,32 +173,17 @@ export default function SettingsPage() {
 
   const gw = profile?.gwSettings;
   const name = edits.name ?? profile?.name ?? me.name;
-  const email = edits.email ?? profile?.email ?? me.email ?? "";
+  const email = profile?.email ?? me.email ?? "";
   // 저장된 값에 없는(새로 생긴) 항목은 기본값으로
   const toggles = edits.toggles ?? { ...DEFAULT_TOGGLES, ...gw?.toggles };
-  const lang = edits.lang ?? gw?.lang ?? LANGS[0];
-  const tz = edits.tz ?? gw?.tz ?? TIMEZONES[0];
-  const rbac = edits.rbac ?? workspace.rbac ?? DEFAULT_RBAC;
-  const rbacDirty = !!edits.rbac;
   const photo = avatarUrl ?? profile?.profileImageUrl ?? null;
   const signature = signatureUrl ?? profile?.signatureUrl ?? null;
   const dirty = Object.keys(edits).some((k) => k !== "saving");
 
   const setName = (v: string) => setEdits((e) => ({ ...e, name: v }));
-  const setEmail = (v: string) => setEdits((e) => ({ ...e, email: v }));
   const setToggles = (fn: (p: Record<string, boolean>) => Record<string, boolean>) =>
     setEdits((e) => ({ ...e, toggles: fn(e.toggles ?? toggles) }));
   const touch = () => setEdits((e) => ({ ...e, touched: true }));
-
-  const cycleRbac = (rowKey: string, colIdx: number) =>
-    setEdits((e) => {
-      const base = e.rbac ?? workspace.rbac ?? DEFAULT_RBAC;
-      const cur = base[rowKey] ?? DEFAULT_RBAC[rowKey] ?? [0, 0, 0, 0];
-      const next = [...cur];
-      next[colIdx] = ((next[colIdx] ?? 0) + 1) % 3;
-      return { ...e, rbac: { ...base, [rowKey]: next } };
-    });
-  const resetRbac = () => setEdits((e) => ({ ...e, rbac: DEFAULT_RBAC }));
 
   const pickImage = (kind: "profile" | "signature") => {
     const input = document.createElement("input");
@@ -281,15 +247,10 @@ export default function SettingsPage() {
   const commit = async () => {
     setEdits((e) => ({ ...e, saving: true }));
     try {
-      // 이메일은 Firebase Auth 계정과 연동되므로 여기서는 저장하지 않습니다.
       await save({
         name,
         "gwSettings.toggles": toggles,
-        "gwSettings.lang": lang,
-        "gwSettings.tz": tz,
       });
-      // RBAC 는 워크스페이스 문서(관리자 전용)에 저장
-      if (edits.rbac) await saveWorkspace({ rbac: edits.rbac });
       setEdits({});
     } catch {
       setEdits((e) => ({ ...e, saving: false }));
@@ -400,47 +361,15 @@ export default function SettingsPage() {
                     className={fieldInput}
                   />
                 </Field>
-                <Field label="이메일">
-                  <input
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      touch();
-                    }}
-                    className={fieldInput}
-                  />
+                {/* 로그인 계정(Firebase Auth) 이메일이라 여기서 바꾸지 않습니다 */}
+                <Field label="이메일" readOnly>
+                  <ReadOnly>{email || "-"}</ReadOnly>
                 </Field>
                 <Field label="부서" readOnly>
                   <ReadOnly>{myTeamName || "미배정"}</ReadOnly>
                 </Field>
                 <Field label="직급" readOnly>
                   <ReadOnly>{profile?.position || "미배정"}</ReadOnly>
-                </Field>
-                <Field label="언어">
-                  <select
-                    value={lang}
-                    onChange={(e) =>
-                      setEdits((s) => ({ ...s, lang: e.target.value }))
-                    }
-                    className={fieldInput}
-                  >
-                    {LANGS.map((l) => (
-                      <option key={l}>{l}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="타임존">
-                  <select
-                    value={tz}
-                    onChange={(e) =>
-                      setEdits((s) => ({ ...s, tz: e.target.value }))
-                    }
-                    className={fieldInput}
-                  >
-                    {TIMEZONES.map((z) => (
-                      <option key={z}>{z}</option>
-                    ))}
-                  </select>
                 </Field>
                 <Field label="화면 모드">
                   <div className="flex h-9.5 gap-1 rounded-[9px] border border-border bg-secondary p-1">
@@ -546,14 +475,9 @@ export default function SettingsPage() {
                         {g.title}
                       </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {g.icon === "Mail" && email
-                          ? `${email} 로 발송됩니다`
-                          : g.desc}
+                        {g.desc}
                       </p>
                     </div>
-                    {g.webhook && (
-                      <span style={pill("#f0fdf4", "#15803d")}>{g.webhook}</span>
-                    )}
                   </div>
                   <div className="mt-3.5 flex flex-col">
                     {g.rows.map((r) => (
@@ -579,6 +503,10 @@ export default function SettingsPage() {
                       </div>
                     ))}
                   </div>
+                  <p className="mt-1 border-t border-[#f1f5f9] pt-3 text-[11.5px] leading-[1.6] text-muted-foreground">
+                    이메일 알림은 아직 지원하지 않습니다. 회사 Slack · Jandi 채널 알림은 관리자가 설정 →
+                    연동 서비스에서 켭니다.
+                  </p>
                 </GwCard>
               );
             })}
@@ -797,20 +725,13 @@ export default function SettingsPage() {
                 <div className="flex flex-wrap items-center gap-2.5 border-b border-[#eef1f5] px-5 py-4">
                   <div>
                     <h3 className="text-sm font-semibold tracking-[-0.015em]">
-                      역할 기반 접근 제어 (RBAC)
+                      역할별 권한
                     </h3>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      셀을 클릭해 권한을 순환합니다 · 없음 → 부분 → 허용
+                      관리자(최고 관리자 · 관리자)와 구성원의 권한입니다. 역할은 조직도에서 구성원별로 바꿉니다.
                     </p>
                   </div>
                   <div className="ml-auto flex items-center gap-2">
-                    <button
-                      onClick={resetRbac}
-                      className="flex h-8.5 items-center gap-1.5 rounded-[9px] border border-border bg-card px-3 text-[12.5px] font-semibold text-secondary-foreground hover:bg-secondary"
-                    >
-                      <RotateCcw className="size-3.5" />
-                      기본값
-                    </button>
                     <Link
                       href="/admin/invite"
                       className="flex h-8.5 items-center gap-1.5 rounded-[9px] bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground hover:bg-primary-hover"
@@ -821,89 +742,38 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <div className="flex min-w-[720px] border-b border-[#eef1f5] bg-secondary px-5 py-2.5 text-[11.5px] font-semibold text-muted-foreground">
-                    <div className="min-w-[200px] flex-1">권한</div>
-                    {ROLE_COLS.map((rc) => (
-                      <div key={rc} className="w-[110px] shrink-0 text-center">
-                        {rc}
-                      </div>
-                    ))}
+                  <div className="flex min-w-[600px] border-b border-[#eef1f5] bg-secondary px-5 py-2.5 text-[11.5px] font-semibold text-muted-foreground">
+                    <div className="min-w-[220px] flex-1">권한</div>
+                    <div className="w-[120px] shrink-0 text-center">관리자</div>
+                    <div className="w-[180px] shrink-0 text-center">구성원</div>
                   </div>
-                  {RBAC_ROWS.map((r) => {
-                    const cells = rbac[r.key] ?? DEFAULT_RBAC[r.key];
-                    return (
-                      <div
-                        key={r.key}
-                        className="flex min-w-[720px] items-center border-b border-[#f1f5f9] px-5 py-3"
-                      >
-                        <div className="min-w-[200px] flex-1 pr-3.5">
-                          <div className="text-[13px] font-medium">{r.label}</div>
-                          <div className="mt-0.5 text-[11.5px] text-muted-foreground">
-                            {r.hint}
-                          </div>
-                        </div>
-                        {ROLE_COLS.map((rc, i) => {
-                          const c = cells[i] ?? 0;
-                          return (
-                            <div
-                              key={rc}
-                              className="flex w-[110px] shrink-0 justify-center"
-                            >
-                              <button
-                                onClick={() => cycleRbac(r.key, i)}
-                                title={`${rc} · ${RBAC_CELL_LABELS[c]} (클릭하여 변경)`}
-                                className="flex size-[26px] items-center justify-center rounded-[7px] transition-transform hover:scale-110"
-                                style={{
-                                  background:
-                                    c === 2
-                                      ? "#f0fdf4"
-                                      : c === 1
-                                        ? "#fff7ed"
-                                        : "#f8fafc",
-                                }}
-                              >
-                                {c === 2 ? (
-                                  <Check
-                                    className="size-3.5 text-[#15803d]"
-                                    strokeWidth={2.6}
-                                  />
-                                ) : c === 1 ? (
-                                  <Minus
-                                    className="size-3.5 text-[#c2410c]"
-                                    strokeWidth={2.6}
-                                  />
-                                ) : (
-                                  <X
-                                    className="size-3 text-[#cbd5e1]"
-                                    strokeWidth={2.4}
-                                  />
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })}
+                  {PERMISSION_ROWS.map((r) => (
+                    <div
+                      key={r.label}
+                      className="flex min-w-[600px] items-center border-b border-[#f1f5f9] px-5 py-3 last:border-b-0"
+                    >
+                      <div className="min-w-[220px] flex-1 pr-3.5">
+                        <div className="text-[13px] font-medium">{r.label}</div>
+                        <div className="mt-0.5 text-[11.5px] text-muted-foreground">{r.hint}</div>
                       </div>
-                    );
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center gap-3 border-t border-[#eef1f5] px-5 py-3 text-[11.5px] text-muted-foreground">
-                  {rbacDirty && (
-                    <span className="font-semibold text-primary">
-                      · 저장하지 않은 변경 있음
-                    </span>
-                  )}
-                  <span className="flex items-center gap-1">
-                    <Check className="size-3 text-[#15803d]" strokeWidth={2.6} />
-                    허용
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Minus className="size-3 text-[#c2410c]" strokeWidth={2.6} />
-                    부분
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <X className="size-3 text-[#cbd5e1]" strokeWidth={2.4} />
-                    없음
-                  </span>
+                      {[r.admin, r.member].map((v, i) => (
+                        <div
+                          key={i}
+                          className={cn(
+                            "shrink-0 text-center text-[12px]",
+                            i === 0 ? "w-[120px]" : "w-[180px]",
+                            v === "-" ? "text-[#cbd5e1]" : "font-medium text-secondary-foreground",
+                          )}
+                        >
+                          {v === "허용" ? (
+                            <Check className="mx-auto size-3.5 text-[#15803d]" strokeWidth={2.6} />
+                          ) : (
+                            v
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
                 </div>
               </GwCard>
 

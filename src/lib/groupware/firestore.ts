@@ -551,7 +551,7 @@ export interface WorkspaceDoc {
   address: string;
   phone: string;
   fiscalYearStart: string;
-  /** 역할 기반 접근 제어 오버라이드 — { 기능키: [SuperAdmin, Admin, Manager, Member] } (0/1/2) */
+  /** 예전 권한 표 저장값 — 실제 권한에 쓰인 적이 없어 화면에서 뺐습니다(값만 남아 있을 수 있음) */
   rbac?: Record<string, number[]>;
   /** 워크스페이스(전사) 단위 외부 서비스 연동 — 관리자만 설정 가능 */
   integrations?: {
