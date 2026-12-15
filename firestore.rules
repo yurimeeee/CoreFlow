@@ -63,6 +63,19 @@ service cloud.firestore {
       return isAdmin() && audited(path);
     }
 
+    /* 역할 값 — 정해진 넷만. 최고 관리자 역할을 주거나(초대 포함) 빼는 일은
+       최고 관리자만 할 수 있습니다 — 예전엔 관리자(ADMIN)도 자기나 남을
+       SUPER_ADMIN 으로 올릴 수 있었습니다. (old 는 바꾸기 전 역할, 새로
+       만들 때는 null) */
+    function isValidRole(role) {
+      return role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'MEMBER'];
+    }
+    function canSetRole(old, role) {
+      return old == role
+        || (isValidRole(role)
+            && (myRole() == 'SUPER_ADMIN' || (old != 'SUPER_ADMIN' && role != 'SUPER_ADMIN')));
+    }
+
     /* owner 가 지금 이 순간 나에게 결재를 위임해 두었는지 (delegations/{owner}) */
     function isDelegateOf(owner) {
       let path = /databases/$(database)/documents/delegations/$(owner);
@@ -152,7 +165,8 @@ service cloud.firestore {
       // update에서도 그대로 유지되게 막지 않으면, 본인 계정으로 로그인한
       // 채 users 문서의 email만 바꿔 조직도·설정 화면에 다른 사람 이메일로
       // 표시되게 할 수 있었습니다.
-      allow update: if isAuditedAdmin('users/' + uid)
+      allow update: if (isAuditedAdmin('users/' + uid)
+            && canSetRole(resource.data.get('role', null), request.resource.data.get('role', null)))
         || (isSignedIn() && request.auth.uid == uid
             && passedTwoFactor()
             && request.resource.data.role == resource.data.role
@@ -730,14 +744,17 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       // 생성/삭제는 관리자만
-      allow create, delete: if isAuditedAdmin('invites/' + inviteId);
+      allow create: if isAuditedAdmin('invites/' + inviteId)
+        && canSetRole(null, request.resource.data.get('role', null));
+      allow delete: if isAuditedAdmin('invites/' + inviteId);
 
       // 가입 완료 처리: 초대된 이메일의 당사자가 status 를 COMPLETED 로만 변경.
       // 바꿀 수 있는 필드도 완료 표시 3개로 한정 — 그렇지 않으면 같은 요청에
       // role:'SUPER_ADMIN'(또는 teamId·managerId)을 끼워 초대장 자체를 고친
       // 뒤, "role이 초대장 값과 같아야 한다"는 users create 규칙을 그대로
       // 통과해 스스로 최고 관리자로 가입할 수 있었습니다.
-      allow update: if isAuditedAdmin('invites/' + inviteId)
+      allow update: if (isAuditedAdmin('invites/' + inviteId)
+            && canSetRole(resource.data.get('role', null), request.resource.data.get('role', null)))
         || (isSignedIn()
             && resource.data.status != 'COMPLETED'
             && request.auth.token.email == resource.data.email

@@ -47,9 +47,13 @@ import {
   useTeams,
   useTwoFactor,
   useIntegrationSecrets,
+  useMemberRoles,
   useWorkspace,
 } from "@/lib/groupware/hooks";
-import { avatarStyle } from "@/lib/groupware/ui";
+import { avatarStyle, pill } from "@/lib/groupware/ui";
+import { useAuthUser } from "@/hooks/useAuthUser";
+import { ROLE_LABEL, ROLE_ORDER } from "@/lib/roles";
+import type { UserRole } from "@/types/user";
 import { GwCard } from "@/components/app/primitives";
 import {
   TwoFactorBackupCodesModal,
@@ -728,7 +732,7 @@ export default function SettingsPage() {
                       역할별 권한
                     </h3>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      관리자(최고 관리자 · 관리자)와 구성원의 권한입니다. 역할은 조직도에서 구성원별로 바꿉니다.
+                      관리자(최고 관리자 · 관리자), 매니저, 구성원의 권한입니다. 역할은 아래 &lsquo;구성원 역할&rsquo;에서 바꿉니다.
                     </p>
                   </div>
                   <div className="ml-auto flex items-center gap-2">
@@ -742,26 +746,27 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <div className="flex min-w-[600px] border-b border-[#eef1f5] bg-secondary px-5 py-2.5 text-[11.5px] font-semibold text-muted-foreground">
+                  <div className="flex min-w-[700px] border-b border-[#eef1f5] bg-secondary px-5 py-2.5 text-[11.5px] font-semibold text-muted-foreground">
                     <div className="min-w-[220px] flex-1">권한</div>
-                    <div className="w-[120px] shrink-0 text-center">관리자</div>
-                    <div className="w-[180px] shrink-0 text-center">구성원</div>
+                    <div className="w-[100px] shrink-0 text-center">관리자</div>
+                    <div className="w-[150px] shrink-0 text-center">매니저</div>
+                    <div className="w-[150px] shrink-0 text-center">구성원</div>
                   </div>
                   {PERMISSION_ROWS.map((r) => (
                     <div
                       key={r.label}
-                      className="flex min-w-[600px] items-center border-b border-[#f1f5f9] px-5 py-3 last:border-b-0"
+                      className="flex min-w-[700px] items-center border-b border-[#f1f5f9] px-5 py-3 last:border-b-0"
                     >
                       <div className="min-w-[220px] flex-1 pr-3.5">
                         <div className="text-[13px] font-medium">{r.label}</div>
                         <div className="mt-0.5 text-[11.5px] text-muted-foreground">{r.hint}</div>
                       </div>
-                      {[r.admin, r.member].map((v, i) => (
+                      {[r.admin, r.manager, r.member].map((v, i) => (
                         <div
                           key={i}
                           className={cn(
                             "shrink-0 text-center text-[12px]",
-                            i === 0 ? "w-[120px]" : "w-[180px]",
+                            i === 0 ? "w-[100px]" : "w-[150px]",
                             v === "-" ? "text-[#cbd5e1]" : "font-medium text-secondary-foreground",
                           )}
                         >
@@ -776,6 +781,8 @@ export default function SettingsPage() {
                   ))}
                 </div>
               </GwCard>
+
+              <MemberRolesCard />
 
               <PendingMembersCard />
             </>
@@ -958,6 +965,108 @@ function CompanyInfoCard() {
           </button>
         </div>
       )}
+    </GwCard>
+  );
+}
+
+function MemberRolesCard() {
+  const { data, loading, setRole } = useMemberRoles();
+  const { profile, authUser } = useAuthUser();
+  const { teams } = useTeams();
+  const [q, setQ] = React.useState("");
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const iAmSuper = profile?.role === "SUPER_ADMIN";
+
+  const term = q.trim().toLowerCase();
+  const rows = term
+    ? data.filter((u) =>
+        [u.name, u.email, u.position, teams.find((t) => t.id === u.teamId)?.name ?? ""].some((v) =>
+          (v ?? "").toLowerCase().includes(term),
+        ),
+      )
+    : data;
+  const counts = ROLE_ORDER.map((r) => ({ r, n: data.filter((u) => u.role === r).length }));
+
+  const change = async (uid: string, role: UserRole) => {
+    setBusy(uid);
+    try {
+      await setRole(uid, role);
+      toast.success(`역할을 ${ROLE_LABEL[role]}(으)로 바꿨습니다.`);
+    } catch {
+      toast.error("역할을 바꾸지 못했습니다.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <GwCard>
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-[#eef1f5] px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold tracking-[-0.015em]">구성원 역할</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            매니저는 소속 팀과 하위 팀 구성원의 연차·초과근무를 승인하고 근태를 내보낼 수 있습니다. 본인 역할과
+            {iAmSuper ? "" : " 최고 관리자 역할은"} 바꿀 수 없습니다{iAmSuper ? "" : "(최고 관리자만)"}. 바꾼 내역은 감사 로그에 남습니다.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {counts.map(({ r, n }) => (
+              <span key={r} style={pill("#f1f5f9", "#475569")}>
+                {ROLE_LABEL[r]} {n}
+              </span>
+            ))}
+          </div>
+        </div>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="이름 · 이메일 · 부서 검색"
+          className="h-8.5 w-full rounded-[9px] border border-border bg-card px-3 text-[12.5px] sm:w-[220px]"
+        />
+      </div>
+      {loading && <div className="px-5 py-8 text-center text-[12.5px] text-muted-foreground">불러오는 중…</div>}
+      {!loading && rows.length === 0 && (
+        <div className="px-5 py-8 text-center text-[12.5px] text-muted-foreground">
+          {term ? "검색 결과가 없습니다." : "구성원이 없습니다."}
+        </div>
+      )}
+      <div className="max-h-[420px] overflow-y-auto">
+        {rows.map((u) => {
+          const self = u.uid === authUser?.uid;
+          const locked = self || (u.role === "SUPER_ADMIN" && !iAmSuper);
+          return (
+            <div key={u.uid} className="flex flex-wrap items-center gap-3 border-b border-[#f1f5f9] px-5 py-3 last:border-b-0">
+              <span style={avatarStyle(u.name.charAt(0), 32)}>{u.name.charAt(0)}</span>
+              <div className="min-w-0 flex-[1_1_180px]">
+                <div className="text-[13px] font-semibold">
+                  {u.name} <span className="font-normal text-muted-foreground">{u.position}</span>
+                  {self && <span className="ml-1.5 text-[11px] font-medium text-muted-foreground">(나)</span>}
+                  {u.status === "SUSPENDED" && (
+                    <span className="ml-1.5" style={pill("#fef2f2", "#b91c1c")}>
+                      정지
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
+                  {u.email} · {teams.find((t) => t.id === u.teamId)?.name || "부서 미배정"}
+                </div>
+              </div>
+              <select
+                aria-label={`${u.name} 역할`}
+                value={u.role}
+                disabled={locked || busy === u.uid}
+                onChange={(e) => change(u.uid, e.target.value as UserRole)}
+                className="h-8.5 rounded-[9px] border border-border bg-card px-2.5 text-[12.5px] font-medium disabled:opacity-60"
+              >
+                {ROLE_ORDER.filter((r) => r !== "SUPER_ADMIN" || iAmSuper || u.role === "SUPER_ADMIN").map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABEL[r]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        })}
+      </div>
     </GwCard>
   );
 }

@@ -14,7 +14,7 @@ export type { EventInput } from "./calendar";
 export { useTeams, useOrgPeople } from "./org";
 export type { TeamInput, PersonInput } from "./org";
 export { useAttendance, joinedDateStr, useLeaves, usePendingLeaves } from "./attendance";
-export { useGwSettings, useTwoFactor, parseDevice, useSessions, usePendingUsers } from "./account";
+export { useGwSettings, useTwoFactor, parseDevice, useSessions, usePendingUsers, useMemberRoles } from "./account";
 export { useWorkspace, useIntegrationSecrets } from "./workspace";
 export { useChats, ensureDirectChat, createGroupChat, leaveGroupChat, useChatMessages } from "./chat";
 export type { ChatSummary } from "./chat";

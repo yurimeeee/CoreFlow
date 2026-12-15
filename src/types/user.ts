@@ -10,7 +10,11 @@ import type { Timestamp } from "firebase/firestore";
 /*  권한 · 상태                                                         */
 /* ------------------------------------------------------------------ */
 
-export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MEMBER";
+/**
+ * MANAGER = 매니저(팀장) — 관리자 권한은 없고, 소속 팀과 그 하위 팀 구성원의
+ * 연차·초과근무 승인/반려와 근태 내보내기만 할 수 있습니다 (src/lib/roles.ts).
+ */
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "MEMBER";
 
 /**
  * PLACEHOLDER = 아직 초대/가입 전인 가계정 (조직도 전용, 실제 Auth 계정 없음)

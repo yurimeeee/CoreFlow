@@ -3,6 +3,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { firebaseAdmin } from "@/lib/firebaseAdmin";
 import type { ApprovalDoc, LeaveDoc, NoticeDoc } from "@/lib/groupware/firestore";
 import type { UserDoc } from "@/types/user";
+import { canManageUid } from "@/lib/server/manageScope";
 
 /**
  * Slack / Jandi Incoming Webhook 릴레이.
@@ -149,8 +150,9 @@ async function buildMessage(
     }
 
     case "leave_decided": {
-      if (!isAdminUser(me)) throw new Forbidden();
       const l = await getDocData<LeaveDoc>(db, `leaves/${id}`);
+      // 결정한 사람 — 관리자 또는 신청자 팀의 매니저
+      if (!(await canManageUid(db, me, uid, l.uid))) throw new Forbidden();
       if (l.status !== "승인" && l.status !== "반려") throw new Forbidden();
       const who = await getUser(db, l.uid);
       return {

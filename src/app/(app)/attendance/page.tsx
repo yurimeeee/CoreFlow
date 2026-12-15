@@ -185,7 +185,7 @@ export default function AttendancePage() {
         desc={now ? `${now.getFullYear()}년 ${now.getMonth() + 1}월` : ""}
         actions={
           <>
-            {pending.isAdmin && (
+            {pending.canDecide && (
               <button
                 onClick={() => setExporting(true)}
                 className="flex h-9 items-center gap-1.5 rounded-[9px] border border-border bg-card px-3.5 text-[13px] font-semibold text-secondary-foreground hover:bg-secondary"
@@ -474,7 +474,7 @@ export default function AttendancePage() {
         </GwCard>
       </div>
 
-      {pending.isAdmin && (
+      {pending.canDecide && (
         <GwCard className="flex flex-col">
           <div className="flex items-center gap-2 border-b border-[#eef1f5] px-4.5 py-3.5">
             <ClipboardCheck className="size-4 text-primary" />
@@ -490,7 +490,7 @@ export default function AttendancePage() {
               {pending.data.length}건
             </span>
             <span className="ml-auto text-[11.5px] text-muted-foreground">
-              결재자 승인
+              {pending.isAdmin ? "전체 구성원" : "우리 팀 구성원"}
             </span>
           </div>
 

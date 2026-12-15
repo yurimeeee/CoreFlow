@@ -111,6 +111,19 @@ describe("근태 CSV 내보내기", () => {
     expect(names).toEqual(["김철수"]);
   });
 
+  it("매니저는 소속 팀과 하위 팀만 — 다른 팀을 고르면 403", async () => {
+    docs["users/mgr"] = user("팀장", { role: "MANAGER", teamId: "rnd" });
+    const names = (t: string) => t.trim().split("\r\n").slice(1).map((l) => l.split(",")[0]);
+    const mine = await call("mgr", { kind: "summary" });
+    expect(mine.status).toBe(200);
+    expect(names(mine.text).sort()).toEqual(["김철수", "팀장"]);
+    expect((await call("mgr", { teamId: "dev", kind: "summary" })).status).toBe(200);
+    expect((await call("mgr", { teamId: "design" })).status).toBe(403);
+    expect((await call("mgr", { teamId: "hq" })).status).toBe(403);
+    docs["users/mgr"] = user("팀장", { role: "MANAGER", teamId: null });
+    expect((await call("mgr", {})).status).toBe(403);
+  });
+
   it("내보낼 때마다 감사 로그", async () => {
     await call("boss", { teamId: "rnd" });
     expect(audit()).toHaveLength(1);

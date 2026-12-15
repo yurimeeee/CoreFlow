@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/signup/Field";
 import type { UserRole } from "@/types/user";
+import { useAuthUser } from "@/hooks/useAuthUser";
 
 /**
  * ⚠️ 데모/부트스트랩용 화면입니다.
@@ -36,6 +37,7 @@ export default function AdminInvitePage() {
 }
 
 function AdminInviteClient() {
+  const { profile } = useAuthUser();
   const { teams } = useTeams();
   const { people } = useOrgPeople();
   const searchParams = useSearchParams();
@@ -212,8 +214,9 @@ function AdminInviteClient() {
                   className="h-11 w-full rounded-[var(--radius-md)] border border-input bg-card px-3 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
                 >
                   <option value="MEMBER">일반 멤버</option>
+                  <option value="MANAGER">매니저 (소속 팀 연차 승인 · 근태 내보내기)</option>
                   <option value="ADMIN">관리자</option>
-                  <option value="SUPER_ADMIN">최고 관리자</option>
+                  {profile?.role === "SUPER_ADMIN" && <option value="SUPER_ADMIN">최고 관리자</option>}
                 </select>
               </Field>
             </div>

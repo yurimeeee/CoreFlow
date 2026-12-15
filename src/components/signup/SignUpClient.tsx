@@ -9,12 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SignUpWizard } from "./SignUpWizard";
 import { useInvite } from "@/hooks/useInvite";
+import { ROLE_LABEL } from "@/lib/roles";
 
-const ROLE_LABEL: Record<string, string> = {
-  SUPER_ADMIN: "최고 관리자",
-  ADMIN: "관리자",
-  MEMBER: "일반 멤버",
-};
 
 export function SignUpClient() {
   const params = useSearchParams();

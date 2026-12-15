@@ -9,7 +9,8 @@ import { useAuthUser } from "@/hooks/useAuthUser";
 import { clearTwoFactorVerified } from "@/lib/twoFactorSession";
 import { adoptTwoFactorToken, twoFactorApi } from "@/lib/twoFactorApi";
 import { auditedWrite } from "../audit";
-import type { UserDoc } from "@/types/user";
+import type { UserDoc, UserRole } from "@/types/user";
+import { ROLE_LABEL } from "@/lib/roles";
 import { COL, type SessionDoc } from "../firestore";
 
 /* ------------------------------------------------------------------ */
@@ -394,4 +395,54 @@ export function usePendingUsers() {
   );
 
   return { data, loading, approve, reject };
+}
+
+/* ------------------------------------------------------------------ */
+/*  구성원 역할 (users/{uid}.role) — 관리자 전용                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 재직 중인 계정(ACTIVE·SUSPENDED)의 역할 목록과 변경. 최고 관리자 역할을
+ * 주거나 빼는 일은 최고 관리자만 할 수 있습니다(보안 규칙이 강제).
+ */
+export function useMemberRoles() {
+  const [data, setData] = React.useState<UserDoc[]>([]);
+  const [loading, setLoading] = React.useState(isFirebaseConfigured);
+
+  React.useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const q = query(collection(firebaseDb(), COL.users), where("status", "in", ["ACTIVE", "SUSPENDED"]));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setData(
+          snap.docs
+            .map((d) => ({ ...d.data(), uid: d.id }) as UserDoc)
+            .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ko")),
+        );
+        setLoading(false);
+      },
+      () => setLoading(false),
+    );
+    return unsub;
+  }, []);
+
+  const setRole = React.useCallback(
+    async (uid: string, role: UserRole) => {
+      const u = data.find((x) => x.uid === uid);
+      if (!u || u.role === role) return;
+      await auditedWrite(
+        {
+          action: "user.role_change",
+          targets: [`users/${uid}`],
+          summary: `${u.name} 역할 변경 · ${ROLE_LABEL[u.role] ?? u.role} → ${ROLE_LABEL[role]}`,
+          detail: { from: u.role, to: role },
+        },
+        (b) => b.update(doc(firebaseDb(), COL.users, uid), { role, updatedAt: new Date() }),
+      );
+    },
+    [data],
+  );
+
+  return { data, loading, setRole };
 }

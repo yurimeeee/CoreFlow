@@ -11,10 +11,11 @@ import {
   type ExportLeave,
   type ExportPerson,
 } from "@/lib/attendanceExport";
+import { isAdminRole, isManagerRole, managedTeamIds } from "@/lib/roles";
 import type { UserDoc } from "@/types/user";
 
 /**
- * 근태 CSV 내보내기 — 관리자 전용.
+ * 근태 CSV 내보내기 — 관리자(전체)와 매니저(소속 팀과 하위 팀만).
  *
  * 구성원의 출퇴근 기록(attendance/{uid}/days)과 승인된 연차·초과근무
  * (leaves)를 기간·부서로 모아 CSV 로 돌려줍니다. 개인 근태를 한꺼번에
@@ -23,14 +24,15 @@ import type { UserDoc } from "@/types/user";
  *
  * body: { start, end: "yyyy-mm-dd", teamId?: string | null, kind: "daily" | "summary", tz }
  * teamId 를 주면 그 팀과 하위 팀 소속만. 퇴사자도 기간 안 기록이 있으면 포함합니다.
+ * 매니저는 teamId 를 비우면 소속 팀 전체, 주면 맡은 팀 안의 팀이어야 합니다.
  */
 
 function fail(error: string, status: number) {
   return NextResponse.json({ ok: false, error }, { status });
 }
 
-function isAdminUser(u: UserDoc | undefined) {
-  return u?.status === "ACTIVE" && (u.role === "ADMIN" || u.role === "SUPER_ADMIN");
+function canExport(u: UserDoc | undefined) {
+  return u?.status === "ACTIVE" && (isAdminRole(u.role) || (isManagerRole(u.role) && !!u.teamId));
 }
 
 /** 근태 기록이 생길 수 있는 계정 — 가계정·초대·승인 대기는 빠집니다 */
@@ -60,7 +62,7 @@ export async function POST(req: Request) {
   }
   const kind = body.kind as ExportKind;
   const tz = typeof body.tz === "string" ? body.tz : "";
-  const teamId = typeof body.teamId === "string" && body.teamId ? body.teamId : null;
+  let teamId = typeof body.teamId === "string" && body.teamId ? body.teamId : null;
   if ((kind !== "daily" && kind !== "summary") || !isValidTimeZone(tz)) return fail("invalid_body", 400);
   const dates =
     typeof body.start === "string" && typeof body.end === "string" ? dateRange(body.start, body.end) : null;
@@ -69,9 +71,9 @@ export async function POST(req: Request) {
   const end = dates[dates.length - 1];
 
   const db = admin.db;
-  // firestore.rules 의 isAdmin() 과 같은 기준 (2FA 통과 포함)
+  // firestore.rules 의 isAdmin() 과 같은 기준 (2FA 통과 포함) + 매니저
   const me = (await db.doc(`users/${callerUid}`).get()).data() as UserDoc | undefined;
-  if (!isAdminUser(me)) return fail("forbidden", 403);
+  if (!canExport(me)) return fail("forbidden", 403);
   if (me!.twoFactorId && tokenTwoFactorId !== me!.twoFactorId) return fail("forbidden", 403);
 
   const [usersSnap, teamsSnap] = await Promise.all([db.collection("users").get(), db.collection("teams").get()]);
@@ -79,13 +81,20 @@ export async function POST(req: Request) {
     teamsSnap.docs.map((d) => [d.id, d.data() as { name: string; parentId: string | null }]),
   );
   if (teamId && !teams.has(teamId)) return fail("invalid_team", 400);
+  const teamList = [...teams].map(([id, t]) => ({ id, parentId: t.parentId }));
+  if (!isAdminRole(me!.role)) {
+    // 매니저 — 맡은 팀 밖은 내보낼 수 없습니다
+    if (!teamId) teamId = me!.teamId;
+    if (!teamId || !managedTeamIds(teamList, me!.teamId).has(teamId)) return fail("forbidden", 403);
+  }
+  const scope = teamId ? managedTeamIds(teamList, teamId) : null;
   const deptOf = (id: string | null) => {
     const t = id ? teams.get(id) : undefined;
     if (!t) return "미배정";
     const parent = t.parentId ? teams.get(t.parentId) : undefined;
     return parent ? `${parent.name} · ${t.name}` : t.name;
   };
-  const inTeam = (id: string | null) => !teamId || id === teamId || (!!id && teams.get(id)?.parentId === teamId);
+  const inTeam = (id: string | null) => !scope || (!!id && scope.has(id));
 
   const people: ExportPerson[] = usersSnap.docs
     .map((d) => ({ ...(d.data() as UserDoc), uid: d.id }))

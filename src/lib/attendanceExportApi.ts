@@ -7,7 +7,7 @@ import type { ExportKind } from "@/lib/attendanceExport";
 
 const ERRORS: Record<string, string> = {
   unauthenticated: "다시 로그인해주세요.",
-  forbidden: "관리자만 내보낼 수 있습니다.",
+  forbidden: "내보낼 권한이 없습니다. (관리자 또는 해당 팀 매니저만)",
   invalid_range: "기간을 확인해주세요. 최대 366일까지 내보낼 수 있습니다.",
   invalid_team: "부서를 찾을 수 없습니다.",
   not_configured: "서버에 Firebase 서비스 계정이 설정되지 않았습니다.",

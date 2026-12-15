@@ -11,6 +11,11 @@ const fakeDb = {
     },
   }),
   collection: (name: string) => ({
+    get: async () => ({
+      docs: Object.entries(docs)
+        .filter(([p]) => p.startsWith(`${name}/`) && p.split("/").length === 2)
+        .map(([p, d]) => ({ id: p.split("/")[1], data: () => d })),
+    }),
     where: (field: string, _op: string, values: unknown[]) => ({
       get: async () => ({
         docs: Object.entries(docs)
@@ -115,6 +120,17 @@ describe("호출자가 실제로 한 일만", () => {
     expect((await call("bob", { event: "leave_decided", id: "L1" })).status).toBe(403);
     await call("boss", { event: "leave_decided", id: "L1" });
     expect(inbox("alice")[0]).toMatchObject({ cat: "근태", title: "연차 신청이 승인되었습니다" });
+  });
+
+  it("매니저는 맡은 팀 구성원의 연차 결정만 알린다", async () => {
+    docs["teams/rnd"] = { parentId: null };
+    docs["teams/dev"] = { parentId: "rnd" };
+    docs["users/alice"] = { ...docs["users/alice"], teamId: "dev" };
+    docs["users/mgr"] = user("팀장", { role: "MANAGER", teamId: "design" });
+    expect((await call("mgr", { event: "leave_decided", id: "L1" })).status).toBe(403);
+    docs["users/mgr"] = user("팀장", { role: "MANAGER", teamId: "rnd" });
+    await call("mgr", { event: "leave_decided", id: "L1" });
+    expect(inbox("alice")[0]).toMatchObject({ title: "연차 신청이 승인되었습니다" });
   });
 
   it("Task 담당 지정은 만든 사람·관리자만", async () => {

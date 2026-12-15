@@ -24,6 +24,7 @@ export type AuditAction =
   | "user.reject"
   | "user.offboard"
   | "user.reinstate"
+  | "user.role_change"
   | "invite.create"
   | "team.create"
   | "team.update"
@@ -51,6 +52,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "user.reject": "가입 거절",
   "user.offboard": "퇴사 처리",
   "user.reinstate": "복직",
+  "user.role_change": "역할 변경",
   "invite.create": "초대장 발급",
   "team.create": "팀 생성",
   "team.update": "팀 수정",

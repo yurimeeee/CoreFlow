@@ -212,19 +212,21 @@ export const NOTIF_CAT_COLORS: Record<string, [string, string, string]> = {
 /* ---------------- 설정 ---------------- */
 
 /**
- * 권한 안내 — 실제 권한은 firestore.rules 가 역할(관리자 = SUPER_ADMIN·ADMIN /
- * 구성원 = MEMBER)로 정하며, 이 표는 그 내용을 읽기 전용으로 보여줄 뿐입니다.
+ * 권한 안내 — 실제 권한은 firestore.rules 와 서버 API 가 역할(관리자 =
+ * SUPER_ADMIN·ADMIN / 매니저 = MANAGER / 구성원 = MEMBER)로 정하며, 이 표는
+ * 그 내용을 읽기 전용으로 보여줄 뿐입니다.
  * 규칙을 바꾸면 여기도 함께 고쳐 주세요.
  */
-export const PERMISSION_ROWS: { label: string; hint: string; admin: string; member: string }[] = [
-  { label: "회사 정보 · 연동 · 기본 결재선", hint: "설정의 관리자 탭", admin: "허용", member: "-" },
-  { label: "가입 승인 · 초대 · 역할 변경", hint: "계정 상태와 역할", admin: "허용", member: "-" },
-  { label: "팀 편제 · 구성원 배정 · 퇴사 처리", hint: "조직도", admin: "허용", member: "-" },
-  { label: "연차 · 초과근무 승인, 근태 내보내기", hint: "출퇴근 관리", admin: "허용", member: "본인 신청 · 조회" },
-  { label: "결재 문서 열람", hint: "전자결재", admin: "전체", member: "기안 · 결재선 · 위임받은 문서" },
-  { label: "남의 Task · 댓글 · 예약 · 일정 수정 · 삭제", hint: "감사 로그에 기록", admin: "허용", member: "본인 것만" },
-  { label: "공지 작성 · 댓글", hint: "공지사항", admin: "허용", member: "허용" },
-  { label: "감사 로그 조회", hint: "설정 → 감사 로그", admin: "허용", member: "-" },
+export const PERMISSION_ROWS: { label: string; hint: string; admin: string; manager: string; member: string }[] = [
+  { label: "회사 정보 · 연동 · 기본 결재선", hint: "설정의 관리자 탭", admin: "허용", manager: "-", member: "-" },
+  { label: "가입 승인 · 초대 · 역할 변경", hint: "최고 관리자 역할은 최고 관리자만", admin: "허용", manager: "-", member: "-" },
+  { label: "팀 편제 · 구성원 배정 · 퇴사 처리", hint: "조직도", admin: "허용", manager: "-", member: "-" },
+  { label: "연차 · 초과근무 승인", hint: "출퇴근 관리", admin: "전체", manager: "소속 · 하위 팀", member: "본인 신청 · 조회" },
+  { label: "근태 내보내기", hint: "출퇴근 관리 · 감사 로그에 기록", admin: "전체", manager: "소속 · 하위 팀", member: "-" },
+  { label: "결재 문서 열람", hint: "전자결재", admin: "전체", manager: "기안 · 결재선 · 위임", member: "기안 · 결재선 · 위임" },
+  { label: "남의 Task · 댓글 · 예약 · 일정 수정 · 삭제", hint: "감사 로그에 기록", admin: "허용", manager: "본인 것만", member: "본인 것만" },
+  { label: "공지 작성 · 댓글", hint: "공지사항", admin: "허용", manager: "허용", member: "허용" },
+  { label: "감사 로그 조회", hint: "설정 → 감사 로그", admin: "허용", manager: "-", member: "-" },
 ];
 
 export const PENDING_MEMBERS: {

@@ -7,6 +7,8 @@ import { cn, localDateStr } from "@/lib/utils";
 import type { ExportKind } from "@/lib/attendanceExport";
 import { downloadAttendanceCsv } from "@/lib/attendanceExportApi";
 import { useTeams } from "@/lib/groupware/hooks";
+import { useAuthUser } from "@/hooks/useAuthUser";
+import { isAdminRole, managedTeamIds } from "@/lib/roles";
 
 const KINDS: { key: ExportKind; label: string; desc: string }[] = [
   { key: "daily", label: "일별 기록", desc: "날짜별 출퇴근 시각·근무시간·휴가" },
@@ -24,9 +26,15 @@ function presets() {
   };
 }
 
-/** 근태 CSV 내보내기 — 관리자 전용. 내보낸 기록은 감사 로그에 남습니다. */
+/**
+ * 근태 CSV 내보내기 — 관리자는 전체, 매니저는 소속 팀과 하위 팀만(서버가
+ * 다시 확인). 내보낸 기록은 감사 로그에 남습니다.
+ */
 export function AttendanceExportModal({ onClose }: { onClose: () => void }) {
   const { teams } = useTeams();
+  const { profile } = useAuthUser();
+  const isAdmin = isAdminRole(profile?.role);
+  const managed = React.useMemo(() => managedTeamIds(teams, profile?.teamId), [teams, profile?.teamId]);
   const [p] = React.useState(presets);
   const [start, setStart] = React.useState(p.thisMonth.start);
   const [end, setEnd] = React.useState(p.thisMonth.end);
@@ -36,12 +44,13 @@ export function AttendanceExportModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = React.useState<string | null>(null);
 
   // 본부 아래에 팀을 들여 보여줍니다
-  const options = teams
+  const all = teams
     .filter((t) => !t.parentId)
     .flatMap((top) => [
       { id: top.id, label: top.name },
       ...teams.filter((t) => t.parentId === top.id).map((t) => ({ id: t.id, label: `　${t.name}` })),
     ]);
+  const options = isAdmin ? all : all.filter((o) => managed.has(o.id));
 
   const submit = async () => {
     if (busy) return;
@@ -127,7 +136,7 @@ export function AttendanceExportModal({ onClose }: { onClose: () => void }) {
           <label className="flex flex-col gap-1.5">
             <span className="text-[11.5px] font-semibold text-muted-foreground">부서</span>
             <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className={field}>
-              <option value="">전체</option>
+              <option value="">{isAdmin ? "전체" : "우리 팀 전체"}</option>
               {options.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.label}

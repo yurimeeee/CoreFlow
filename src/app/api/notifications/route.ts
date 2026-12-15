@@ -3,6 +3,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { firebaseAdmin } from "@/lib/firebaseAdmin";
 import type { ApprovalDoc, LeaveDoc, NoticeDoc, TaskDoc } from "@/lib/groupware/firestore";
 import type { UserDoc } from "@/types/user";
+import { canManageUid } from "@/lib/server/manageScope";
 import { isValidTimeZone } from "@/lib/attendanceExport";
 
 /**
@@ -19,7 +20,7 @@ import { isValidTimeZone } from "@/lib/attendanceExport";
  * (useNotifications) 여기서 만들지 않습니다.
  *
  * - approval_decided  결재자가 승인·반려 → 기안자 (대리 결재면 원래 결재자도)
- * - leave_decided     관리자가 연차 승인·반려 → 신청자
+ * - leave_decided     관리자·매니저가 연차 승인·반려 → 신청자
  * - task_assigned     만든 사람·관리자가 담당자 지정 → 담당자
  * - comment_added     댓글 작성 → 문서 관계자 + @이름 멘션(Task·공지만)
  *   id 는 "tasks:{id}:{댓글 id}" 형식 (approvals·notices 도 같음)
@@ -154,8 +155,9 @@ async function buildItems(
     }
 
     case "leave_decided": {
-      if (!isAdminUser(me)) throw new Forbidden();
       const l = await getDocData<LeaveDoc>(db, `leaves/${id}`);
+      // 결정한 사람 — 관리자 또는 신청자 팀의 매니저
+      if (!(await canManageUid(db, me, uid, l.uid))) throw new Forbidden();
       if (l.status !== "승인" && l.status !== "반려") throw new Forbidden();
       return [
         {
